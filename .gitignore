@@ -1,0 +1,8 @@
+node_modules/
+data/raw/
+data/*.log
+__pycache__/
+*.pyc
+.DS_Store
+t.mjs
+.agent_tmp/

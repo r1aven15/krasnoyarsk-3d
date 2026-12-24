@@ -1,0 +1,16 @@
+{
+  "name": "krasnoyarsk-city",
+  "version": "1.0.0",
+  "description": "Красноярск 1:1 — пешеходный 3D-город на реальных данных OpenStreetMap",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.js",
+    "fetch-osm": "python3 tools/fetch_osm.py",
+    "build-data": "python3 tools/build_city_data.py"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "three": "^0.169.0"
+  }
+}
