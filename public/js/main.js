@@ -7,6 +7,7 @@ import { MapView } from './ui/map.js';
 import { latLonToWorld, pointInRing } from './core/geo.js';
 import { env, sharedUniforms } from './core/materials.js';
 import { updateLamps } from './world/props.js';
+import { buildHorizon } from './world/horizon.js';
 
 const errlog = document.getElementById('errlog');
 const origError = console.error.bind(console);
@@ -66,6 +67,8 @@ const ground = new THREE.Mesh(
 ground.position.y = -0.06;
 ground.name = 'ground';
 scene.add(ground);
+
+scene.add(buildHorizon());
 
 const world = new World(scene, { radius: 2400, trees: 100, lamps: true });
 

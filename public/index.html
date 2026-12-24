@@ -138,8 +138,10 @@ window.addEventListener('error', (e) => {
   el.style.display = 'block';
 });
 window.addEventListener('unhandledrejection', (e) => {
+  const reason = e.reason && (e.reason.stack || String(e.reason));
+  if (reason && /pointer|WrongDocument/i.test(reason)) return;
   const el = document.getElementById('errlog');
-  el.textContent += `\n[promise] ${e.reason && (e.reason.stack || e.reason)}\n`;
+  el.textContent += `\n[promise] ${reason}\n`;
   el.style.display = 'block';
 });
 </script>

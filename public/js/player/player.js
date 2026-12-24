@@ -45,7 +45,11 @@ export class Player {
   }
 
   lock() {
-    if (this.dom.requestPointerLock) this.dom.requestPointerLock();
+    if (!this.dom.requestPointerLock) return;
+    try {
+      const p = this.dom.requestPointerLock();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* браузер может запретить захват без клика */ }
   }
 
   unlock() {

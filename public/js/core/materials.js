@@ -85,30 +85,34 @@ const BUILDING_FRAG = /* glsl */`
     vec3 base = vCol;
     vec3 emis = vec3(0.0);
     float v = vWorld.y;
+    float detail = 1.0 - smoothstep(90.0, 320.0, length(vWorld - cameraPosition));
 
     if (n.y > 0.55) {
       base *= 0.60;
       float g = hash21(floor(vWorld.xz * 0.22) + seed);
-      base *= 0.88 + 0.24 * step(0.72, g);
-      base *= 0.94 + 0.12 * hash21(floor(vWorld.xz * 1.7) + seed * 3.1);
+      base *= mix(0.96, 0.88 + 0.24 * step(0.72, g), detail);
+      base *= mix(0.96, 0.94 + 0.12 * hash21(floor(vWorld.xz * 1.7) + seed * 3.1), detail);
     } else {
       float u = abs(n.x) > abs(n.z) ? vWorld.z : vWorld.x;
-      base *= mix(0.60, 1.0, smoothstep(0.0, 2.8, v));
+      base *= mix(0.62, 1.0, smoothstep(0.0, 2.8, v));
       vec2 g = vec2(u / 3.4, v / 3.15);
       vec2 id = floor(g);
       vec2 f = fract(g);
-      float win = step(0.26, f.x) * step(f.x, 0.74) * step(0.34, f.y) * step(f.y, 0.80);
-      win *= step(2.6, v) * step(v, H - 1.9);
-      base = mix(base, base * 0.26, win * 0.92);
+      vec2 fw = fwidth(g);
+      // вдали окна сливаются в шум: подмешиваем среднюю яркость вместо мойра
+      float cover = 1.0 - smoothstep(0.12, 0.50, max(fw.x, fw.y));
+      float winHard = step(0.26, f.x) * step(f.x, 0.74) * step(0.34, f.y) * step(f.y, 0.80);
+      float win = mix(0.20, winHard, cover) * step(2.6, v) * step(v, H - 1.9);
+      base = mix(base, base * 0.24, win * 0.92);
       float lit = step(0.58, hash21(id + seed * 7.31));
       float warm = hash21(id * 1.7 + seed);
       vec3 lampCol = mix(vec3(1.0, 0.70, 0.34), vec3(1.0, 0.92, 0.74), warm);
-      emis += win * lit * uNight * lampCol * 1.6;
+      emis += win * lit * uNight * lampCol * 1.8;
     }
 
     float ao = mix(0.50, 1.0, smoothstep(0.0, 9.0, v));
     float ndl = max(dot(n, uSunDir), 0.0);
-    vec3 col = base * (ambientLight(n) * ao + uSunColor * (0.42 * ndl) * ao) + emis;
+    vec3 col = base * (ambientLight(n) * ao + uSunColor * (0.55 * ndl) * ao) + emis;
 
     float d = length(vWorld - cameraPosition);
     col = mix(col, uFogColor, fogAmount(d));
@@ -138,7 +142,7 @@ const FLAT_FRAG = /* glsl */`
   void main() {
     vec3 n = normalize(vNrm);
     float ndl = max(dot(n, uSunDir), 0.0);
-    vec3 col = vCol * (ambientLight(n) + uSunColor * (0.42 * ndl));
+    vec3 col = vCol * (ambientLight(n) + uSunColor * (0.55 * ndl));
     float d = length(vWorld - cameraPosition);
     col = mix(col, uFogColor, fogAmount(d));
     gl_FragColor = vec4(col, 1.0);
@@ -147,7 +151,7 @@ const FLAT_FRAG = /* glsl */`
   }
 `;
 
-const AMBIENT_K = '1.25';
+const AMBIENT_K = '1.05';
 
 export function makeBuildingMaterial() {
   return new THREE.ShaderMaterial({
