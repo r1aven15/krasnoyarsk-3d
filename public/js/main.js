@@ -78,7 +78,8 @@ ground.position.y = -0.06;
 ground.name = 'ground';
 scene.add(ground);
 
-scene.add(buildHorizon());
+const horizon = buildHorizon();
+scene.add(horizon);
 
 // радиус прорисовки: пешком экономим, в полёте земля должна доходить до горизонта
 const RADIUS_WALK = IS_TOUCH ? 1400 : 2400;
@@ -370,6 +371,10 @@ function frame(now) {
   sharedUniforms.uTime.value += dt;
   updateLamps(env.night);
   player.update(dt);
+  // небо и дальние сопки — фон, который едет за камерой: иначе на краю карты
+  // камера выходит за их сферу и получается чёрное небо и «стена»
+  sky.dome.position.set(camera.position.x, 0, camera.position.z);
+  horizon.position.set(camera.position.x, 0, camera.position.z);
   world.opts.radius = player.flying && player.pos.y > 30 ? Math.max(radiusBase, RADIUS_FLY) : radiusBase;
   world.update(player.pos, dt);
   world.landmarks.update(camera.position, showLabels && started);
