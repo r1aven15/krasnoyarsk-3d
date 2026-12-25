@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBuilder, stripInto, wallInto, boxInto } from './gfx.js';
+import { MeshBuilder, stripInto, wallInto, boxInto, offsetPolyline, dashesInto } from './gfx.js';
 import { makeFlatMaterial } from '../core/materials.js';
 import { WATER_LEVEL } from '../core/geo.js';
 
@@ -19,6 +19,9 @@ const ROAD_STYLE = {
 const SIDEWALK = new THREE.Color(0x76766e);
 const CONCRETE = new THREE.Color(0x8e8d86);
 const RAIL = new THREE.Color(0x9aa0a4);
+const MARK_WHITE = new THREE.Color(0xd9d4c6);
+
+const MARKED = new Set(['highway', 'street']);
 
 function bridgeRing(pts, half) {
   const n = pts.length / 2;
@@ -69,6 +72,21 @@ export function buildRoads(list, ox, oz, names) {
     }
     color.setHex(style.color);
     stripInto(mb, pts, half, style.y, color);
+
+    // дорожная разметка: краевые линии и пунктир по оси (и по полосам на широких)
+    if (MARKED.has(group) && widthDm >= 80 && !isBridge) {
+      const markY = style.y + 0.006;
+      const inner = half - 0.65;
+      if (inner > 1.3) {
+        stripInto(mb, offsetPolyline(pts, inner), 0.09, markY, MARK_WHITE);
+        stripInto(mb, offsetPolyline(pts, -inner), 0.09, markY, MARK_WHITE);
+      }
+      dashesInto(mb, pts, 5.5, 4.5, 0.09, markY, MARK_WHITE);
+      if (half > 6.2) {
+        dashesInto(mb, offsetPolyline(pts, half * 0.52), 5, 6, 0.08, markY, MARK_WHITE, 2);
+        dashesInto(mb, offsetPolyline(pts, -half * 0.52), 5, 6, 0.08, markY, MARK_WHITE, 2);
+      }
+    }
 
     if (isBridge) {
       const rev = new Float64Array(n * 2);
