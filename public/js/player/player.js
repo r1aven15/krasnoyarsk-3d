@@ -23,7 +23,10 @@ export class Player {
     this.sensitivity = 1;
     this.enabled = false;
     this.locked = false;
+    this.touchMode = false;
     this.keys = new Set();
+    // виртуальные оси для сенсорного управления: -1..1
+    this.virtual = { fwd: 0, side: 0, run: false, jump: false, down: false };
     this.bob = 0;
     this.speed = 0;
     this.eye = EYE_STAND;
@@ -45,7 +48,7 @@ export class Player {
   }
 
   lock() {
-    if (!this.dom.requestPointerLock) return;
+    if (this.touchMode || !this.dom.requestPointerLock) return;
     try {
       const p = this.dom.requestPointerLock();
       if (p && p.catch) p.catch(() => {});
@@ -63,10 +66,14 @@ export class Player {
 
   _onMouseMove(e) {
     if (!this.locked) return;
-    const k = 0.0022 * this.sensitivity;
-    this.yaw -= e.movementX * k;
-    this.pitch -= e.movementY * k;
-    this.pitch = clamp(this.pitch, -1.5, 1.5);
+    this.lookBy(e.movementX, e.movementY);
+  }
+
+  /** Поворот взгляда на смещение в пикселях (мышь или палец). */
+  lookBy(dx, dy, mult = 1) {
+    const k = 0.0022 * this.sensitivity * mult;
+    this.yaw -= dx * k;
+    this.pitch = clamp(this.pitch - dy * k, -1.5, 1.5);
   }
 
   _onWheel(e) {
@@ -92,6 +99,14 @@ export class Player {
     this.yaw = yaw;
     this.pitch = 0;
     this.flying = false;
+    this.resetInput();
+  }
+
+  resetInput() {
+    this.virtual.fwd = 0;
+    this.virtual.side = 0;
+    this.virtual.jump = false;
+    this.virtual.down = false;
   }
 
   _groundHeight() {
@@ -103,13 +118,16 @@ export class Player {
     if (!this.enabled) return;
 
     const k = this.keys;
-    let ix = 0;
-    let iz = 0;
+    const v = this.virtual;
+    let ix = v.side;
+    let iz = v.fwd;
     if (k.has('KeyW') || k.has('ArrowUp')) iz += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) iz -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) ix += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) ix -= 1;
-    const running = k.has('ShiftLeft') || k.has('ShiftRight');
+    ix = clamp(ix, -1, 1);
+    iz = clamp(iz, -1, 1);
+    const running = v.run || k.has('ShiftLeft') || k.has('ShiftRight');
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
@@ -126,8 +144,8 @@ export class Player {
       const sp = this.flySpeed * (running ? 3 : 1);
       this.vel.set(mx * sp, my * sp, mz * sp);
       this.pos.addScaledVector(this.vel, dt);
-      if (k.has('Space')) this.pos.y += sp * dt;
-      if (k.has('ControlLeft')) this.pos.y -= sp * dt;
+      if (k.has('Space') || v.jump) this.pos.y += sp * dt;
+      if (k.has('ControlLeft') || v.down) this.pos.y -= sp * dt;
       this.pos.y = Math.max(this.pos.y, 1.0);
       this.speed = this.vel.length();
       this._applyCamera(0);
@@ -151,9 +169,10 @@ export class Player {
       this.vel.z *= Math.max(0, 1 - 12 * dt);
     }
 
-    if (k.has('Space') && this.onGround) {
+    if ((k.has('Space') || v.jump) && this.onGround) {
       this.vel.y = 7.0;
       this.onGround = false;
+      v.jump = false;
     }
     this.vel.y -= 24 * dt;
 

@@ -1,23 +1,9 @@
 import * as THREE from 'three';
 import { CELL, cellKey, cellOf, pointInRing, distToSegment } from '../core/geo.js';
+import { fetchJSON } from '../core/net.js';
 import { buildCell } from './cell.js';
 import { buildWater } from './water.js';
 import { Landmarks } from './landmarks.js';
-
-async function fetchJSON(url, tries = 3) {
-  let lastErr;
-  for (let i = 0; i < tries; i++) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status} ${url}`);
-      return await res.json();
-    } catch (e) {
-      lastErr = e;
-      await new Promise((r) => setTimeout(r, 150 * (i + 1)));
-    }
-  }
-  throw lastErr;
-}
 
 function rectDist(px, pz, cx, cz) {
   const minx = cx * CELL, maxx = minx + CELL;
@@ -45,15 +31,15 @@ export class World {
   }
 
   async loadBase(onProgress = () => {}) {
-    const meta = await fetchJSON('/data/meta.json');
+    const meta = await fetchJSON('data/meta.json');
     this.meta = meta;
     this.available = new Set(meta.cells.map(([x, z]) => cellKey(x, z)));
     onProgress(0.25, 'карта города');
-    const waterData = await fetchJSON('/data/water.json');
+    const waterData = await fetchJSON('data/water.json');
     this.water = buildWater(waterData);
     this.scene.add(this.water.group);
     onProgress(0.5, 'Енисей и набережные');
-    const lm = await fetchJSON('/data/landmarks.json');
+    const lm = await fetchJSON('data/landmarks.json');
     this.landmarks = new Landmarks(this.scene, lm, meta.poiKinds);
     this.districts = lm.districts;
     onProgress(0.65, 'ориентиры');
@@ -81,7 +67,7 @@ export class World {
     if (this.loading.has(key)) return this.loading.get(key);
     const promise = (async () => {
       try {
-        const data = await fetchJSON(`/data/cells/${key}.json`);
+        const data = await fetchJSON(`data/cells/${key}.json`);
         const cell = buildCell(data, cx, cz, this.meta, this.opts);
         this.scene.add(cell.group);
         this.cells.set(key, { cx, cz, ...cell });

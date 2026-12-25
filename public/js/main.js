@@ -4,6 +4,8 @@ import { Sky } from './world/sky.js';
 import { Player } from './player/player.js';
 import { UI } from './ui/hud.js';
 import { MapView } from './ui/map.js';
+import { TouchControls, detectTouch } from './ui/touch.js';
+import { fetchJSON } from './core/net.js';
 import { latLonToWorld, pointInRing } from './core/geo.js';
 import { env, sharedUniforms } from './core/materials.js';
 import { updateLamps } from './world/props.js';
@@ -17,9 +19,11 @@ console.error = (...args) => {
   errlog.style.display = 'block';
 };
 
+const IS_TOUCH = detectTouch();
+
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.6 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.86;
@@ -70,7 +74,11 @@ scene.add(ground);
 
 scene.add(buildHorizon());
 
-const world = new World(scene, { radius: 2400, trees: 100, lamps: true });
+const world = new World(scene, {
+  radius: IS_TOUCH ? 1400 : 2400,
+  trees: IS_TOUCH ? 70 : 100,
+  lamps: true,
+});
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
 const refBig = DEBUG ? new THREE.Mesh(new THREE.BoxGeometry(30, 30, 30), new THREE.MeshBasicMaterial({ color: 0xff2b2b })) : null;
@@ -78,6 +86,7 @@ const refSmall = DEBUG ? new THREE.Mesh(new THREE.BoxGeometry(3, 3, 3), new THRE
 if (refBig) { refBig.position.set(0, 15, 0); scene.add(refBig); }
 if (refSmall) { refSmall.position.set(12, 1.5, 0); scene.add(refSmall); }
 const player = new Player(camera, world, canvas);
+player.touchMode = IS_TOUCH;
 
 const [SPAWN_X, SPAWN_Z] = latLonToWorld(56.0136, 92.8724);
 player.setPosition(SPAWN_X, SPAWN_Z, -2.2);
@@ -86,6 +95,7 @@ camera.rotation.set(0, -2.2, 0, 'YXZ');
 
 const ui = new UI({ poiKinds: [], map: null, cells: [] });
 let mapView = null;
+let touch = null;
 let started = false;
 let showLabels = true;
 
@@ -98,10 +108,10 @@ async function boot() {
   await world.preload(SPAWN_X, SPAWN_Z, 1300, (p, text) => ui.setProgress(p, text));
 
   const img = new Image();
-  img.src = '/data/map.png';
+  img.src = 'data/map.png';
   try { await img.decode(); } catch (e) { console.warn('map.png', e); }
 
-  const lmRes = await fetch('/data/landmarks.json').then((r) => r.json()).catch(() => ({ poi: [], districts: [] }));
+  const lmRes = await fetchJSON('data/landmarks.json', 1).catch(() => ({ poi: [], districts: [] }));
   ui.meta = world.meta;
   mapView = new MapView(
     document.getElementById('minimap'),
@@ -116,6 +126,19 @@ async function boot() {
   ui.ready({ cells: world.cells.size, buildings: world.stats.buildings });
   bindSliders();
   ui.el.enter.addEventListener('click', enter);
+  if (IS_TOUCH) {
+    document.querySelector('.loader .hint')?.classList.add('hidden');
+    touch = new TouchControls({ player, ui, canvas, onAction: touchAction });
+    ui.el.hintbar.classList.add('hidden');
+    ui.tips = [
+      'Совет: слева джойстик, справа свайп — осмотреться',
+      'Совет: держите телефон горизонтально — обзор шире',
+      'Совет: кнопка «карта» показывает весь город, тап по ней — телепорт',
+      'Совет: «полёт» поднимает над городом, кнопка «вниз» опускает',
+      'Совет: масштаб 1:1 — расстояния и ширина улиц настоящие',
+    ];
+    ui.el.tip.innerHTML = ui.tips[0];
+  }
   // предпросмотр: чуть приподнятая камера над площадью
   camera.position.y = 26;
   camera.rotation.set(-0.12, -2.2, 0, 'YXZ');
@@ -131,10 +154,38 @@ function bindSliders() {
 
 function enter() {
   started = true;
+  document.body.classList.add('playing');
   ui.enterGame();
   player.enabled = true;
   player.setPosition(player.pos.x, player.pos.z, player.yaw);
   player.lock();
+}
+
+function openMenu() {
+  ui.setMenuStats(`${world.cells.size} клеток · ${Math.round(player.pos.x)}, ${Math.round(player.pos.z)}`);
+  ui.show('menu');
+  player.unlock();
+}
+
+function toggleMap() {
+  if (ui.isOpen('map')) closeMap();
+  else openMap();
+}
+
+function togglePanel(id) {
+  if (ui.isOpen(id)) {
+    ui.hide(id);
+    if (started) player.lock();
+    return;
+  }
+  ui.show(id);
+  player.unlock();
+}
+
+function touchAction(action) {
+  if (action === 'menu') openMenu();
+  else if (action === 'map') toggleMap();
+  else if (action === 'teleport') togglePanel('teleport');
 }
 
 ui.onResume = () => { player.enabled = true; player.lock(); };
@@ -195,10 +246,15 @@ function closeMap() {
 document.getElementById('mapcanvas').addEventListener('click', (e) => {
   if (!mapView) return;
   const pos = mapView.screenToWorld(e.clientX, e.clientY);
-  if (!pos) return;
+  if (!pos) {
+    closeMap();
+    return;
+  }
   teleport(pos[0], pos[1]);
   closeMap();
 });
+
+document.getElementById('mapclose').addEventListener('click', () => closeMap());
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -217,8 +273,7 @@ player.onLockChange = (locked) => {
   }
   if (!started) return;
   if (ui.isOpen('map') || ui.isOpen('teleport') || ui.isOpen('settings') || ui.isOpen('help')) return;
-  ui.setMenuStats(`${world.cells.size} клеток · ${Math.round(player.pos.x)}, ${Math.round(player.pos.z)}`);
-  ui.show('menu');
+  openMenu();
 };
 
 // ------------------------------------------------------------------ клавиши
@@ -234,10 +289,7 @@ window.addEventListener('keydown', (e) => {
         return;
       }
     }
-    if (started && !player.locked) {
-      ui.setMenuStats(`${world.cells.size} клеток · ${Math.round(player.pos.x)}, ${Math.round(player.pos.z)}`);
-      ui.show('menu');
-    }
+    if (started && !player.locked) openMenu();
     return;
   }
 
@@ -245,25 +297,24 @@ window.addEventListener('keydown', (e) => {
 
   switch (code) {
     case 'KeyM':
-      if (ui.isOpen('map')) closeMap();
-      else openMap();
+      toggleMap();
       break;
     case 'KeyT':
-      if (ui.isOpen('teleport')) { ui.hide('teleport'); player.lock(); }
-      else { ui.show('teleport'); player.unlock(); }
+      togglePanel('teleport');
       break;
     case 'KeyH':
-      if (ui.isOpen('help')) { ui.hide('help'); player.lock(); }
-      else { ui.show('help'); player.unlock(); }
+      togglePanel('help');
       break;
     case 'KeyO':
-      if (ui.isOpen('settings')) { ui.hide('settings'); player.lock(); }
-      else { ui.show('settings'); player.unlock(); }
+      togglePanel('settings');
       break;
     case 'KeyF':
-      player.flying = !player.flying;
-      player.vel.set(0, 0, 0);
-      if (player.flying) player.pos.y = Math.max(player.pos.y, 12);
+      if (touch) touch.setFlying(!player.flying);
+      else {
+        player.flying = !player.flying;
+        player.vel.set(0, 0, 0);
+        if (player.flying) player.pos.y = Math.max(player.pos.y, 12);
+      }
       break;
     case 'KeyP':
       sky.paused = !sky.paused;

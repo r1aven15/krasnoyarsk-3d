@@ -55,6 +55,13 @@ const server = http.createServer((req, res) => {
   }
   if (urlPath.endsWith('/')) urlPath += 'index.html';
 
+  // клиент спрашивает манифест, чтобы понять, лежат данные упакованными или нет
+  if (urlPath === '/data/manifest.json') {
+    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ packed: false }));
+    return;
+  }
+
   const found = pickFile(urlPath);
   if (!found) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404');

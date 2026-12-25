@@ -128,13 +128,18 @@ export class MapView {
     ];
 
     // районы
+    const fs = clamp(h / 620, 0.72, 1);
+    const placed = [];
+    const hasRoom = (x, y, r) => placed.every(([px, py, pr]) => Math.hypot(px - x, py - y) > r + pr);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const d of this.districts) {
       if (d.k !== 'suburb' && d.k !== 'city' && d.k !== 'borough') continue;
       if (!/район|Красноярск|Академ|Солнечный|Северный|Взлётка|Покровка|Студгородок/i.test(d.n)) continue;
       const [sx, sy] = toScreen(d.x, d.z);
-      ctx.font = '600 13px system-ui, sans-serif';
+      if (!hasRoom(sx, sy, 26 * fs)) continue;
+      placed.push([sx, sy, 26 * fs]);
+      ctx.font = `600 ${Math.round(13 * fs)}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(232, 238, 243, 0.82)';
       ctx.shadowColor = 'rgba(0,0,0,0.9)';
       ctx.shadowBlur = 6;
@@ -155,7 +160,7 @@ export class MapView {
     // метки крупных ориентиров
     ctx.shadowColor = 'rgba(0,0,0,0.9)';
     ctx.shadowBlur = 5;
-    ctx.font = '500 11px system-ui, sans-serif';
+    ctx.font = `500 ${Math.round(11 * fs)}px system-ui, sans-serif`;
     ctx.fillStyle = 'rgba(200, 215, 225, 0.85)';
     let shown = 0;
     for (const p of this.pois) {
@@ -164,6 +169,8 @@ export class MapView {
       if (!['church', 'theatre', 'museum', 'stadium', 'rock', 'tower'].includes(kind)) continue;
       const [sx, sy] = toScreen(p.x, p.z);
       if (sx < 20 || sy < 20 || sx > w - 20 || sy > h - 20) continue;
+      if (!hasRoom(sx, sy - 9, 20 * fs)) continue;
+      placed.push([sx, sy - 9, 20 * fs]);
       ctx.fillText(p.n, sx, sy - 9);
       shown++;
     }

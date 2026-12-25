@@ -2,11 +2,16 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1116">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1116'/%3E%3Cpath d='M6 22h20M10 22V12l6-4 6 4v10' stroke='%237fd4c1' stroke-width='2' fill='none'/%3E%3C/svg%3E">
 <title>Красноярск 1:1 — пешеходный 3D-город</title>
-<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="css/style.css">
 <script type="importmap">
-{ "imports": { "three": "/vendor/three.module.js" } }
+{ "imports": { "three": "./vendor/three.module.js" } }
 </script>
 </head>
 <body>
@@ -44,6 +49,13 @@
     <kbd>F</kbd> полёт · <kbd>M</kbd> карта · <kbd>T</kbd> телепорт · <kbd>H</kbd> помощь
   </div>
   <div class="crosshair"></div>
+</div>
+
+<div id="touch" class="hidden"></div>
+
+<div id="rotate">
+  <div>Поверните телефон горизонтально</div>
+  <small>город удобнее смотреть в альбомной ориентации</small>
 </div>
 
 <div id="menu" class="overlay hidden">
@@ -95,6 +107,7 @@
   <div class="maphead">
     <b>Красноярск</b>
     <span>клик по карте — телепорт · <kbd>M</kbd> закрыть</span>
+    <button id="mapclose">Закрыть</button>
   </div>
   <canvas id="mapcanvas"></canvas>
   <div class="maplegend">
@@ -126,6 +139,11 @@
     </div>
     <p class="muted small">Мир собран из данных OpenStreetMap: контуры домов, высоты, улицы,
       река и острова — на своих реальных местах. Масштаб 1:1, 1 единица = 1 метр.</p>
+    <div class="touch-help">
+      <b>С телефона</b>
+      <span>джойстик в левой части экрана — идти · свайп по экрану — осмотреться ·
+        кнопки справа — бег, прыжок, полёт · кнопки сверху — меню, карта, телепорт</span>
+    </div>
     <button class="close" data-close="help">Закрыть</button>
   </div>
 </div>
@@ -145,6 +163,6 @@ window.addEventListener('unhandledrejection', (e) => {
   el.style.display = 'block';
 });
 </script>
-<script type="module" src="/js/main.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

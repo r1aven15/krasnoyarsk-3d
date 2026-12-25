@@ -16,6 +16,25 @@ npm run build-data       # собрать data/cells, meta, water, landmarks, ma
 
 Сервер запускать в фоне: `(nohup node server.js > data/server.log 2>&1 &)`.
 
+## Публикация
+
+* `npm start` — локально; интернет и Node-сервер в рантайме не нужны.
+* GitHub Pages: `.github/workflows/pages.yml` собирает `dist/` из `public/` + `data/`
+  и пушит в ветку `gh-pages` (источник Pages — эта ветка).
+* На статике данные лежат только сжатыми: `.json.gz` + `data/manifest.json`
+  (`{"packed": true}`). Dev-сервер отвечает `{"packed": false}` и распаковывает сам.
+* `core/net.js` — единственная точка загрузки данных: пробует `.json.gz`, читает
+  магические байты gzip и распаковывает через `DecompressionStream`.
+
+## Сенсорное управление
+
+* `public/js/ui/touch.js` — плавающий джойстик (левая половина экрана), обзор свайпом,
+  кнопки бега, прыжка, полёта и панелей. Включается автоматически при `pointer: coarse`,
+  принудительно — `?touch=1`.
+* Ввод идёт через `player.virtual` (`fwd`, `side`, `run`, `jump`, `down`) и `player.lookBy()`;
+  клавиатура и тач складываются в одном месте — в `Player.update`.
+* В сенсорном режиме pointer lock не запрашивается, радиус прорисовки и деревья меньше.
+
 ## Структура данных
 
 * `data/meta.json` — `cells` (список `[cx, cz]`), `poiKinds`, `map` (границы, масштаб).
