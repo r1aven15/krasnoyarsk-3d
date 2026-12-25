@@ -163,13 +163,20 @@ export function makeBuildingMaterial() {
   });
 }
 
-export function makeFlatMaterial() {
+/**
+ * Плоский слой (дороги, landuse). `offset` сдвигает слой назад по глубине:
+ * нужно, чтобы на дистанции он не мерцал с подложкой и землёй.
+ */
+export function makeFlatMaterial({ offset = 0 } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: U,
     vertexShader: FLAT_VERT,
     fragmentShader: `#define AMBIENT_K ${AMBIENT_K}\n${UNIFORMS_GLSL}\n${LIGHT}\n${FOG}\n${FLAT_FRAG}`,
     vertexColors: true,
     side: THREE.DoubleSide,
+    polygonOffset: offset > 0,
+    polygonOffsetFactor: offset,
+    polygonOffsetUnits: offset * 2,
   });
 }
 
@@ -224,6 +231,9 @@ export function makeWaterMaterial() {
       }
     `,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 4,
   });
 }
 

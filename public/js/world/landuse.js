@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBuilder, polygonInto } from './gfx.js';
 import { makeFlatMaterial } from '../core/materials.js';
 
-const FLAT_MAT = makeFlatMaterial();
+const FLAT_MAT = makeFlatMaterial({ offset: 2 });
 
 const COLORS = {
   forest: [0x2c452c, 0.020],

@@ -30,7 +30,7 @@ renderer.toneMappingExposure = 0.86;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.15, 9000);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.3, 9000);
 scene.add(camera);
 
 const sky = new Sky(scene);
@@ -64,9 +64,15 @@ function makeGroundTexture() {
   return tex;
 }
 
+const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x3b3c35, map: makeGroundTexture() });
+// подложка уходит назад по глубине: иначе с высоты она перекрывает дороги и парки
+groundMaterial.polygonOffset = true;
+groundMaterial.polygonOffsetFactor = 4;
+groundMaterial.polygonOffsetUnits = 8;
+
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(70000, 70000).rotateX(-Math.PI / 2),
-  new THREE.MeshLambertMaterial({ color: 0x3b3c35, map: makeGroundTexture() }),
+  groundMaterial,
 );
 ground.position.y = -0.06;
 ground.name = 'ground';
@@ -74,8 +80,13 @@ scene.add(ground);
 
 scene.add(buildHorizon());
 
+// радиус прорисовки: пешком экономим, в полёте земля должна доходить до горизонта
+const RADIUS_WALK = IS_TOUCH ? 1400 : 2400;
+const RADIUS_FLY = IS_TOUCH ? 2600 : 4200;
+let radiusBase = RADIUS_WALK;
+
 const world = new World(scene, {
-  radius: IS_TOUCH ? 1400 : 2400,
+  radius: radiusBase,
   trees: IS_TOUCH ? 70 : 100,
   lamps: true,
 });
@@ -197,7 +208,7 @@ ui.onTeleport = (x, z, name) => {
 ui.onMapOpen = () => openMap();
 ui.onMapClose = () => closeMap();
 ui.onSetting = (id, value) => {
-  if (id === 's-dist') world.opts.radius = value;
+  if (id === 's-dist') { radiusBase = value; world.opts.radius = value; }
   else if (id === 's-trees') { world.opts.trees = value; world.reloadAll(); }
   else if (id === 's-fov') { camera.fov = value; camera.updateProjectionMatrix(); }
   else if (id === 's-sens') player.sensitivity = value / 100;
@@ -359,6 +370,7 @@ function frame(now) {
   sharedUniforms.uTime.value += dt;
   updateLamps(env.night);
   player.update(dt);
+  world.opts.radius = player.flying && player.pos.y > 30 ? Math.max(radiusBase, RADIUS_FLY) : radiusBase;
   world.update(player.pos, dt);
   world.landmarks.update(camera.position, showLabels && started);
 
