@@ -75,6 +75,67 @@ export function stripInto(mb, pts, halfWidth, y, color, info) {
   }
 }
 
+/** Ломаная, смещённая в сторону на offset (положительное — влево от направления). */
+export function offsetPolyline(pts, offset) {
+  const n = pts.length / 2;
+  const out = new Float64Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const x = pts[i * 2], z = pts[i * 2 + 1];
+    let dx = 0, dz = 0;
+    if (i > 0) { dx += x - pts[i * 2 - 2]; dz += z - pts[i * 2 - 1]; }
+    if (i < n - 1) { dx += pts[i * 2 + 2] - x; dz += pts[i * 2 + 3] - z; }
+    let len = Math.hypot(dx, dz);
+    if (len < 1e-6) { dx = 1; dz = 0; len = 1; }
+    let scale = 1;
+    if (i > 0 && i < n - 1) {
+      const ax = x - pts[i * 2 - 2], az = z - pts[i * 2 - 1];
+      const bx = pts[i * 2 + 2] - x, bz = pts[i * 2 + 3] - z;
+      const la = Math.hypot(ax, az) || 1, lb = Math.hypot(bx, bz) || 1;
+      const dot = (ax / la) * (bx / lb) + (az / la) * (bz / lb);
+      scale = Math.min(1.8, 1 / Math.max(0.5, Math.sqrt((1 + dot) / 2)));
+    }
+    out[i * 2] = x + (-dz / len) * offset * scale;
+    out[i * 2 + 1] = z + (dx / len) * offset * scale;
+  }
+  return out;
+}
+
+/** Пунктирная линия (дорожная разметка) вдоль ломаной. */
+export function dashesInto(mb, pts, dash, gap, halfWidth, y, color, phase = 0) {
+  const n = pts.length / 2;
+  if (n < 2) return;
+  const cum = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+  }
+  const total = cum[n - 1];
+  if (total < dash) return;
+  const at = (s, out) => {
+    let i = 1;
+    while (i < n && cum[i] < s) i++;
+    if (i >= n) { out[0] = pts[(n - 1) * 2]; out[1] = pts[(n - 1) * 2 + 1]; return; }
+    const s0 = cum[i - 1], s1 = cum[i];
+    const t = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
+    out[0] = pts[(i - 1) * 2] + (pts[i * 2] - pts[(i - 1) * 2]) * t;
+    out[1] = pts[(i - 1) * 2 + 1] + (pts[i * 2 + 1] - pts[(i - 1) * 2 + 1]) * t;
+  };
+  const a = [0, 0], b = [0, 0];
+  for (let s = phase; s + 0.5 < total; s += dash + gap) {
+    const e = Math.min(total, s + dash);
+    at(s, a);
+    at(e, b);
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 0.4) continue;
+    const nx = (-dz / len) * halfWidth, nz = (dx / len) * halfWidth;
+    mb.quad(
+      a[0] + nx, y, a[1] + nz, a[0] - nx, y, a[1] - nz,
+      b[0] - nx, y, b[1] - nz, b[0] + nx, y, b[1] + nz,
+      0, 1, 0, color,
+    );
+  }
+}
+
 /** Вертикальная стена вдоль ломаной. */
 export function wallInto(mb, pts, halfWidth, y0, y1, color, info) {
   const n = pts.length / 2;
