@@ -14,6 +14,13 @@ export function detectTouch() {
 }
 
 const LOOK_SPEED = 1.7;
+
+/** Захват указателя не критичен: если палец уже ушёл, браузер бросает исключение. */
+function capture(el, id) {
+  try {
+    el?.setPointerCapture?.(id);
+  } catch { /* указателя уже нет */ }
+}
 const STICK_RADIUS = 58;
 
 function div(className, html) {
@@ -43,6 +50,15 @@ export class TouchControls {
     this.lookX = 0;
     this.lookY = 0;
     this.run = false;
+    // тап по кнопке открывает панель, и синтетический click того же тапа
+    // попадает уже в неё (кнопка «Закрыть» под пальцем) — гасим его
+    this.swallowUntil = 0;
+    window.addEventListener('click', (e) => {
+      if (performance.now() < this.swallowUntil) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
 
     this._buildButtons();
     this._bindStick();
@@ -80,6 +96,7 @@ export class TouchControls {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         if (this.blocked()) return;
+        this.swallowUntil = performance.now() + 400;
         this.onAction(btn.dataset.action);
       });
     }
@@ -90,7 +107,7 @@ export class TouchControls {
     const press = (e) => {
       e.preventDefault();
       if (this.blocked()) return;
-      btn.setPointerCapture?.(e.pointerId);
+      capture(btn, e.pointerId);
       if (action === 'jump') {
         btn.classList.add('on');
         this.player.virtual.jump = true;
@@ -140,7 +157,7 @@ export class TouchControls {
       if (this.blocked() || this.stickPointer !== null) return;
       e.preventDefault();
       this.stickPointer = e.pointerId;
-      zone.setPointerCapture(e.pointerId);
+      capture(zone, e.pointerId);
       this.stick.classList.remove('hidden');
       this.stickOrigin = { x: e.clientX, y: e.clientY };
       place(e.clientX, e.clientY);
@@ -181,7 +198,7 @@ export class TouchControls {
       this.lookPointer = e.pointerId;
       this.lookX = e.clientX;
       this.lookY = e.clientY;
-      canvas.setPointerCapture?.(e.pointerId);
+      capture(canvas, e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.lookPointer) return;
