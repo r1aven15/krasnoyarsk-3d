@@ -9,6 +9,7 @@ import { buildBkz } from './bkz.js';
 import { buildBigBen, BIGBEN } from './bigben.js';
 import { buildYarygin } from './yarygin.js';
 import { buildIslandLandmarks } from './island.js';
+import { buildPredmost } from './predmost.js';
 import { FarTerrain } from './ground.js';
 import { heightAt } from '../core/terrain.js';
 
@@ -79,6 +80,7 @@ export class World {
     this.scene.add(buildBigBen({ base: heightAt(BIGBEN.x, BIGBEN.z) + 27.6 }));
     this.scene.add(buildYarygin());
     this.scene.add(buildIslandLandmarks());
+    this.scene.add(buildPredmost());
     this.districts = lm.districts;
     onProgress(0.65, 'ориентиры');
   }
