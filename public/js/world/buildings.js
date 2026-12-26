@@ -4,7 +4,6 @@ import { makeBuildingMaterial } from '../core/materials.js';
 import { CHAPEL } from './chapel.js';
 import { WHEEL } from './roev.js';
 import { BKZ } from './bkz.js';
-import { BIGBEN } from './bigben.js';
 import { ARENA } from './yarygin.js';
 
 const BUILDING_MAT = makeBuildingMaterial();
@@ -84,7 +83,6 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     if (Math.hypot(cx - CHAPEL.x, cz - CHAPEL.z) < 12) continue;
     if (Math.hypot(cx - WHEEL.x, cz - WHEEL.z) < 24) continue;
     if (Math.hypot(cx - BKZ.x, cz - BKZ.z) < 62) continue;
-    if (Math.hypot(cx - BIGBEN.x, cz - BIGBEN.z) < 14) continue;
     if (Math.hypot(cx - ARENA.x, cz - ARENA.z) < 95) continue;
 
     const color = buildingColor(kind, rnd);

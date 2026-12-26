@@ -99,6 +99,7 @@ const refSmall = DEBUG ? new THREE.Mesh(new THREE.BoxGeometry(3, 3, 3), new THRE
 if (refBig) { refBig.position.set(0, 15, 0); scene.add(refBig); }
 if (refSmall) { refSmall.position.set(12, 1.5, 0); scene.add(refSmall); }
 const player = new Player(camera, world, canvas);
+if (DEBUG) window.__game = { scene, camera, player, world, THREE };
 player.touchMode = IS_TOUCH;
 
 const [SPAWN_X, SPAWN_Z] = latLonToWorld(56.0136, 92.8724);
