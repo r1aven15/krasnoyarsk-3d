@@ -83,7 +83,7 @@ function ribbon(target, pts, a, b, yAt, color) {
       const bx = pts[k * 2 + 2] - x, bz = pts[k * 2 + 3] - z;
       const la = Math.hypot(ax, az) || 1, lb = Math.hypot(bx, bz) || 1;
       const dot = (ax / la) * (bx / lb) + (az / la) * (bz / lb);
-      scale = Math.min(2.6, 1 / Math.max(0.38, Math.sqrt((1 + dot) / 2)));
+      scale = Math.min(1.9, 1 / Math.max(0.5, Math.sqrt((1 + dot) / 2)));
     }
     return [(-dz / len) * scale, (dx / len) * scale];
   };
@@ -296,6 +296,9 @@ export function buildRoads(list, ox, oz, names) {
   const bridges = [];
   const segments = [];
   const color = new THREE.Color();
+  // в данных одна и та же линия идёт по 3-5 раз (двусторонние и составные ways):
+  // без отсева ленты ложатся друг на друга и дерутся в буфере глубины
+  const seen = new Set();
 
   for (let ri = 0; ri < list.length; ri++) {
     const [flat, group, flags, nameIdx, widthDm] = list[ri];
@@ -309,6 +312,13 @@ export function buildRoads(list, ox, oz, names) {
     }
     const half = Math.max(1.0, widthDm / 20);
     const isBridge = (flags & 1) !== 0;
+
+    const qx = (v) => Math.round(v / 2) * 2;
+    const pA = `${qx(pts[0])},${qx(pts[1])}`;
+    const pB = `${qx(pts[(n - 1) * 2])},${qx(pts[(n - 1) * 2 + 1])}`;
+    const wayKey = `${group}|${Math.round(widthDm / 4)}|${pA < pB ? pA + pB : pB + pA}`;
+    if (seen.has(wayKey)) continue;
+    seen.add(wayKey);
 
     // ось длинного моста разбиваем с шагом ~10 м: у ОСМ-линии часто всего две
     // точки, и профиль настила не успевает подняться к середине реки
@@ -348,28 +358,58 @@ export function buildRoads(list, ox, oz, names) {
       cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
     }
     const total = cum[n - 1];
-    const longBridge = isBridge && total > 140;
-
+    // мост через воду узнаём по провалу рельефа между берегами: короткие
+    // мостики через протоку иначе оставались лежать прямо на воде
     let waterY = Infinity;
-    if (longBridge) {
-      for (let i = 0; i < n; i++) waterY = Math.min(waterY, heightAt(pts[i * 2], pts[i * 2 + 1]));
-      for (let i = 0; i < n - 1; i++) {
-        waterY = Math.min(waterY, heightAt(
-          (pts[i * 2] + pts[i * 2 + 2]) / 2,
-          (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2,
-        ));
-      }
+    for (let i = 0; i < n; i++) waterY = Math.min(waterY, heightAt(pts[i * 2], pts[i * 2 + 1]));
+    for (let i = 0; i < n - 1; i++) {
+      waterY = Math.min(waterY, heightAt(
+        (pts[i * 2] + pts[i * 2 + 2]) / 2,
+        (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2,
+      ));
     }
+    const terrEnd = Math.max(
+      heightAt(pts[0], pts[1]),
+      heightAt(pts[(n - 1) * 2], pts[(n - 1) * 2 + 1]),
+    );
+    const overWater = isBridge && (terrEnd - waterY) > 3.5;
+    const longBridge = isBridge && (total > 140 || overWater);
+    // над водой держим проектную высоту и на коротких пролётах — иначе настил
+    // «ступенькой» переходит с одного куска моста на другой
+    const liftH = total > 140
+      ? BRIDGE_H
+      : (overWater ? Math.max(9, Math.min(BRIDGE_H, total * 0.22)) : 0);
 
     const ys = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       ys[i] = heightAt(pts[i * 2], pts[i * 2 + 1]) + style.y + ROAD_LIFT;
     }
     if (longBridge) {
-      const goal = waterY + BRIDGE_H;
+      const goal = waterY + liftH;
+      // над водой настил держим на проектной высоте, а поднимаем только на
+      // берегах: «горб» по середине пролёта оставлял у берегов настил в воде
+      const wet = waterY + 8;
+      let dWet0 = Infinity;
+      let dWet1 = -Infinity;
       for (let i = 0; i < n; i++) {
-        const t = total ? cum[i] / total : 0;
-        const hump = smooth01(Math.min(1, t / RAMP)) * smooth01(Math.min(1, (1 - t) / RAMP));
+        if (ys[i] - style.y - ROAD_LIFT < wet) {
+          dWet0 = Math.min(dWet0, cum[i]);
+          dWet1 = Math.max(dWet1, cum[i]);
+        }
+      }
+      const span = (dWet0 === Infinity) ? total * RAMP : Math.max(0, dWet0);
+      const tail = (dWet1 === -Infinity) ? total * RAMP : Math.max(0, total - dWet1);
+      // если way обрывается прямо над водой (мост порезан на куски), вниз не
+      // спускаемся: иначе настил ныряет в реку на стыке участков
+      const wetStart = ys[0] - style.y - ROAD_LIFT < wet;
+      const wetEnd = ys[n - 1] - style.y - ROAD_LIFT < wet;
+      const rampIn = wetStart ? 0 : Math.max(35, Math.min(span, 160));
+      const rampOut = wetEnd ? 0 : Math.max(35, Math.min(tail, 160));
+      for (let i = 0; i < n; i++) {
+        const d = cum[i];
+        const hump = d < rampIn
+          ? smooth01(d / rampIn)
+          : (d > total - rampOut ? smooth01((total - d) / rampOut) : 1);
         ys[i] += Math.max(0, goal - ys[i]) * hump;
       }
     }
