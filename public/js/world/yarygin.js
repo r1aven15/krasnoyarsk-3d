@@ -17,8 +17,8 @@ const WHITE = new THREE.Color(0xe7e4db);
 const WHITE_DARK = new THREE.Color(0xcfccc2);
 const GLASS = new THREE.Color(0x35505e);
 const GLASS_DARK = new THREE.Color(0x243942);
-const ROOF = new THREE.Color(0xb9bcb8);
-const ROOF_DARK = new THREE.Color(0x8f938f);
+const ROOF = new THREE.Color(0xd6d7d1);
+const ROOF_DARK = new THREE.Color(0xbcbfb9);
 const SAND = new THREE.Color(0xd8c8a4);
 const PAVE = new THREE.Color(0xb0aca2);
 const METAL = new THREE.Color(0x8a9198);
@@ -118,37 +118,60 @@ function pine(mb, x, z, scale = 1) {
   cone(y + h * 0.66, y + h, 1.3 * scale, GREEN);
 }
 
+/**
+ * Объём с ломаной («фальцевой») кровлей — главный признак дворца по фото:
+ * белые наклонные плоскости-лепестки с тёмными лентами стекла внизу.
+ * profile: [[v, h], ...] — высота кромки/гребня по поперечной оси.
+ */
+function foldVolume(mb, at, u0, u1, v0, v1, profile, cWall, cRoofA, cRoofB) {
+  const prof = profile.slice();
+  prof[0][0] = v0;
+  prof[prof.length - 1][0] = v1;
+  quad(mb, at(u0, v0, 0), at(u1, v0, 0), at(u1, v1, 0), at(u0, v1, 0), cWall);
+  for (let i = 0; i < prof.length - 1; i++) {
+    const [va, ha] = prof[i];
+    const [vb, hb] = prof[i + 1];
+    const c = i % 2 ? cRoofB : cRoofA;
+    quad(mb, at(u0, va, ha), at(u1, va, ha), at(u1, vb, hb), at(u0, vb, hb), c);
+    quad(mb, at(u0, va, 0), at(u0, vb, 0), at(u0, vb, hb), at(u0, va, ha), cWall);
+    quad(mb, at(u1, va, 0), at(u1, vb, 0), at(u1, vb, hb), at(u1, va, ha), cWall);
+  }
+  const [v0p, h0p] = prof[0];
+  const [v1p, h1p] = prof[prof.length - 1];
+  quad(mb, at(u0, v0p, 0), at(u1, v0p, 0), at(u1, v0p, h0p), at(u0, v0p, h0p), cWall);
+  quad(mb, at(u0, v1p, 0), at(u1, v1p, 0), at(u1, v1p, h1p), at(u0, v1p, h1p), cWall);
+}
+
 export function buildYarygin() {
   const mb = new MeshBuilder();
   const { at, y0 } = makeFrame();
 
-  // площадь перед дворцом и газоны
-  slab(mb, at, -95, 95, -85, 85, -1, 0.12, PAVE);
+  // мощёный подход к главному входу и дорожка в глубь острова
+  slab(mb, at, -44, 44, -70, -42, 0.02, 0.14, PAVE);
+  slab(mb, at, -54, 54, 80, 90, 0.02, 0.14, PAVE);
 
-  // главная арена: три яруса-объёма, каждый шире книзу
-  slab(mb, at, -62, 62, -42, 42, 0, 15.5, WHITE);
-  slab(mb, at, -66, 66, -46, 46, 0, 4.2, WHITE_DARK);
-  slab(mb, at, -56, 56, -36, 36, 15.5, 19.5, WHITE);
-  // ленточное остекление по фасаду и торцам
-  faceUU(mb, at, -54, 54, -42.2, 5.6, 9.4, GLASS);
-  faceUU(mb, at, -54, 54, -42.2, 10.6, 14.4, GLASS_DARK);
-  faceUU(mb, at, -48, 48, -36.2, 16.6, 18.8, GLASS);
-  for (let u = -60; u <= 60; u += 6) faceVV(mb, at, u, -42.4, -42, 5.6, 9.4, WHITE_DARK);
-  // вальмовая кровля над ареной
-  slab(mb, at, -58, 58, -38, 38, 19.5, 20.4, ROOF);
-  const ridge = 24.5;
-  quad(mb, at(-58, -38, 20.4), at(58, -38, 20.4), at(58, 0, ridge), at(-58, 0, ridge), ROOF);
-  quad(mb, at(-58, 38, 20.4), at(-58, 0, ridge), at(58, 0, ridge), at(58, 38, 20.4), ROOF_DARK);
-  tri(mb, at(58, -38, 20.4), at(58, 38, 20.4), at(58, 0, ridge), ROOF);
-  tri(mb, at(-58, 38, 20.4), at(-58, -38, 20.4), at(-58, 0, ridge), ROOF);
+  // главный объём: белые наклонные плоскости кровли (по фото — «лепестки»)
+  foldVolume(mb, at, -58, 58, -40, 40, [[-40, 10], [-20, 23], [0, 16], [20, 23], [40, 10]],
+    WHITE, ROOF, ROOF_DARK);
+  // ленточное остекление по низу фасадов
+  faceUU(mb, at, -56, 56, -40.2, 2.2, 7.4, GLASS);
+  faceUU(mb, at, -56, 56, 40.2, 2.2, 7.4, GLASS_DARK);
+  faceVV(mb, at, -58.2, -38, 38, 2.2, 7.4, GLASS_DARK);
+  faceVV(mb, at, 58.2, -38, 38, 2.2, 7.4, GLASS);
+  // рёбра-швы на кровле: вертикальные тёмные полосы на торцах
+  for (const u of [-57.6, 57.6]) {
+    for (let v = -30; v <= 30; v += 15) faceVV(mb, at, u, v - 1.2, v + 1.2, 8.2, 18.5, WHITE_DARK);
+  }
 
-  // крылья: раздевалки и залы по бокам
-  slab(mb, at, -88, -62, -30, 26, 0, 8.6, WHITE);
-  slab(mb, at, 62, 88, -26, 30, 0, 8.6, WHITE);
-  faceUU(mb, at, -86, -64, -30.2, 2.6, 7.2, GLASS);
-  faceUU(mb, at, 64, 86, -26.2, 2.6, 7.2, GLASS);
-  slab(mb, at, -89, -61, -31, 27, 8.6, 9.2, ROOF);
-  slab(mb, at, 61, 89, -27, 31, 8.6, 9.2, ROOF);
+  // боковые крылья с той же ломаной кровлей, но ниже
+  foldVolume(mb, at, 62, 88, -26, 30, [[-26, 6.5], [2, 13], [30, 6.5]], WHITE, ROOF, ROOF_DARK);
+  foldVolume(mb, at, -88, -62, -30, 26, [[-30, 6.5], [-2, 13], [26, 6.5]], WHITE, ROOF, ROOF_DARK);
+  faceUU(mb, at, 64, 86, -26.2, 1.6, 5.4, GLASS);
+  faceUU(mb, at, -86, -64, -30.2, 1.6, 5.4, GLASS);
+
+  // длинное низкое крыло позади — на фото уходит в глубь острова
+  foldVolume(mb, at, -92, 92, 46, 80, [[46, 7], [63, 12], [80, 7]], WHITE, ROOF, ROOF_DARK);
+  faceUU(mb, at, -90, 90, 80.2, 1.6, 5.6, GLASS_DARK);
 
   // главный вход: портик с колоннами и козырьком
   slab(mb, at, -20, 20, -52, -42, 0, 7.2, WHITE);
