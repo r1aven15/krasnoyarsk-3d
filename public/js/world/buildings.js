@@ -88,21 +88,29 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     const color = buildingColor(kind, rnd);
     const info = [seed / 997, height];
 
+    // сторона, куда смотрит стена, берётся из обхода контура, а не из
+    // направления на центр пятна: у Г-образных домов центр лежит сбоку,
+    // и стены дальнего крыла выворачивались внутрь
+    let area2 = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      area2 += ring[i * 2] * ring[j * 2 + 1] - ring[j * 2] * ring[i * 2 + 1];
+    }
+    const ccw = area2 > 0;
+
     for (let i = 0; i < n; i++) {
       const ax = ring[i * 2], az = ring[i * 2 + 1];
       const bx = ring[((i + 1) % n) * 2], bz = ring[((i + 1) % n) * 2 + 1];
       const dx = bx - ax, dz = bz - az;
       const len = Math.hypot(dx, dz);
       if (len < 0.05) continue;
-      let nx = -dz / len, nz = dx / len;
-      const mx = (ax + bx) / 2 - cx, mz = (az + bz) / 2 - cz;
-      const outward = nx * mx + nz * mz >= 0;
-      if (!outward) { nx = -nx; nz = -nz; }
 
-      if (outward) {
-        mb.quad(ax, 0, az, bx, 0, bz, bx, height, bz, ax, height, az, nx, 0, nz, color, info);
-      } else {
+      if (ccw) {
+        const nx = dz / len, nz = -dx / len;
         mb.quad(ax, 0, az, ax, height, az, bx, height, bz, bx, 0, bz, nx, 0, nz, color, info);
+      } else {
+        const nx = -dz / len, nz = dx / len;
+        mb.quad(ax, 0, az, bx, 0, bz, bx, height, bz, ax, height, az, nx, 0, nz, color, info);
       }
     }
 
@@ -117,9 +125,7 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
         const dx = bx - ax, dz = bz - az;
         const len = Math.hypot(dx, dz);
         if (len < 0.05) continue;
-        let nx = -dz / len, nz = dx / len;
-        const mx = (ax + bx) / 2 - cx, mz = (az + bz) / 2 - cz;
-        if (nx * mx + nz * mz < 0) { nx = -nx; nz = -nz; }
+        const nx = (ccw ? dz : -dz) / len, nz = (ccw ? -dx : dx) / len;
         const off = 1.1;
         mb.quad(ax + nx * 0.05, 0.03, az + nz * 0.05,
           bx + nx * 0.05, 0.03, bz + nz * 0.05,
