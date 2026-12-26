@@ -42,11 +42,83 @@ function buildingColor(kind, rand) {
   return tmpColor;
 }
 
+
+/**
+ * Скатные крыши. Скат поднимается не круче 27°, иначе шейдер окон начнёт
+ * резать окна прямо по кровле: он рисует их на любых гранях, кроме почти
+ * горизонтальных.
+ */
+function roofTri(mb, a, b, c, color, info) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const l = Math.hypot(nx, ny, nz) || 1;
+  mb.tri(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], nx / l, ny / l, nz / l, color, info);
+}
+
+function roofQuad(mb, a, b, c, d, color, info) {
+  roofTri(mb, a, b, c, color, info);
+  roofTri(mb, a, c, d, color, info);
+}
+
+/**
+ * Двускатная (gabled) и вальмовая (hipped) крыша по прямоугольному пятну.
+ * Разница только в длине гребня: у вальмовой он короче, торцы становятся
+ * скатами, у двускатной торцы вертикальные (щипцы).
+ */
+function pitchedRoof(mb, ring, n, top, color, info, hipped) {
+  if (n !== 4) return false;
+  const pts = [];
+  for (let i = 0; i < 4; i++) pts.push([ring[i * 2], ring[i * 2 + 1]]);
+  const len = (i) => Math.hypot(pts[(i + 1) % 4][0] - pts[i][0], pts[(i + 1) % 4][1] - pts[i][1]);
+  let long = 0;
+  for (let i = 1; i < 4; i++) if (len(i) > len(long)) long = i;
+  const short = (long + 1) % 4;
+  const rise = Math.min(len(short) * 0.25, 7);
+  if (rise < 0.6) return false;
+
+  const c = [0, 1, 2, 3].map((i) => [pts[i][0], top, pts[i][1]]);
+  const mid = (i) => [(pts[i][0] + pts[(i + 1) % 4][0]) / 2, (pts[(i + 1) % 4][1] + pts[i][1]) / 2];
+  const pA = mid(short);
+  const pB = mid((short + 2) % 4);
+  const inset = hipped ? 0.26 : 0;
+  const rA = [pA[0] + (pB[0] - pA[0]) * inset, top + rise, pA[1] + (pB[1] - pA[1]) * inset];
+  const rB = [pB[0] + (pA[0] - pB[0]) * inset, top + rise, pB[1] + (pA[1] - pB[1]) * inset];
+
+  const s0 = short;
+  const s1 = (short + 1) % 4;
+  const s2 = (short + 2) % 4;
+  const s3 = (short + 3) % 4;
+  roofQuad(mb, c[s1], c[s2], rB, rA, color, info);
+  roofQuad(mb, c[s3], c[s0], rA, rB, color, info);
+  roofTri(mb, c[s0], c[s1], rA, color, info);
+  roofTri(mb, c[s2], c[s3], rB, color, info);
+  return true;
+}
+
+/** Шатровая (pyramidal) крыша: четыре ската в одну точку над центром. */
+function pyramidRoof(mb, ring, n, cx, cz, top, color, info) {
+  let rise = 0;
+  for (let i = 0; i < n; i++) {
+    rise = Math.max(rise, Math.hypot(ring[i * 2] - cx, ring[i * 2 + 1] - cz));
+  }
+  rise = Math.min(rise * 0.42, 8);
+  if (rise < 0.6) return;
+  const apex = [cx, top + rise, cz];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    roofTri(mb, [ring[i * 2], top, ring[i * 2 + 1]], [ring[j * 2], top, ring[j * 2 + 1]], apex, color, info);
+  }
+}
+
 /**
  * Экструзия зданий клетки.
  * @param {Array} list [[flatLocalDm, heightDm, kindIdx, seed], ...]
  */
-export function buildBuildings(list, ox, oz, kinds, colliders) {
+export function buildBuildings(list, ox, oz, kinds, colliders, roofKinds = []) {
   const mb = new MeshBuilder(true);
   for (let bi = 0; bi < list.length; bi++) {
     const entry = list[bi];
@@ -57,6 +129,9 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     const height = Math.max(2.5, entry[1] / 10);
     const kind = kinds[entry[2]] || 'yes';
     const seed = entry[3];
+    const roofIdx = entry.length > 4 ? entry[4] | 0 : 0;
+    const facadeHex = entry.length > 5 ? entry[5] | 0 : 0;
+    const roofHex = entry.length > 6 ? entry[6] | 0 : 0;
 
     // локальный генератор на здание
     let s = (seed * 2654435761 + bi * 40503) >>> 0;
@@ -86,7 +161,8 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     if (Math.hypot(cx - BKZ.x, cz - BKZ.z) < 62) continue;
     if (Math.hypot(cx - ARENA.x, cz - ARENA.z) < 95) continue;
 
-    const color = buildingColor(kind, rnd);
+    let color = buildingColor(kind, rnd);
+    if (facadeHex) color = new THREE.Color(facadeHex).multiplyScalar(0.92 + rnd() * 0.16);
 
     // крыша ровная и по верхней точке пятна, а низ стены идёт по земле:
     // на склоне дом не висит в воздухе и не уходит окнами в грунт
@@ -127,6 +203,17 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     }
 
     polygonInto(mb, ring, top, color, info);
+
+    if (roofIdx > 0) {
+      const roofColor = roofHex ? new THREE.Color(roofHex) : color.clone().multiplyScalar(0.82);
+      const roofKind = roofKinds[roofIdx] || '';
+      let done = false;
+      if (roofKind === 'gabled' || roofKind === 'skillion') done = pitchedRoof(mb, ring, n, top, roofColor, info, false);
+      else if (roofKind === 'hipped') done = pitchedRoof(mb, ring, n, top, roofColor, info, true);
+      if (!done && (roofKind === 'pyramidal' || roofKind === 'dome' || roofKind === 'round')) {
+        pyramidRoof(mb, ring, n, cx, cz, top, roofColor, info);
+      }
+    }
 
     // контактная «тень» у земли — тонкая тёмная полоса по периметру
     if (height > 8) {

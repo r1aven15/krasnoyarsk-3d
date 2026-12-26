@@ -37,7 +37,7 @@ export function buildCell(data, cx, cz, meta, opts) {
   }
 
   if (data.b && data.b.length) {
-    const mesh = buildBuildings(data.b, ox, oz, meta.buildingKinds, colliders);
+    const mesh = buildBuildings(data.b, ox, oz, meta.buildingKinds, colliders, meta.roofKinds || []);
     group.add(mesh);
     geoms.push(mesh.geometry);
   }
