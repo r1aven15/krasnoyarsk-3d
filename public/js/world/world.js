@@ -4,6 +4,7 @@ import { fetchJSON } from '../core/net.js';
 import { buildCell } from './cell.js';
 import { buildWater } from './water.js';
 import { Landmarks } from './landmarks.js';
+import { buildRoevRuchei } from './roev.js';
 
 function rectDist(px, pz, cx, cz) {
   const minx = cx * CELL, maxx = minx + CELL;
@@ -41,6 +42,7 @@ export class World {
     onProgress(0.5, 'Енисей и набережные');
     const lm = await fetchJSON('data/landmarks.json');
     this.landmarks = new Landmarks(this.scene, lm, meta.poiKinds);
+    this.scene.add(buildRoevRuchei());
     this.districts = lm.districts;
     onProgress(0.65, 'ориентиры');
   }

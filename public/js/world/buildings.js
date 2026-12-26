@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshBuilder, polygonInto } from './gfx.js';
 import { makeBuildingMaterial } from '../core/materials.js';
 import { CHAPEL } from './chapel.js';
+import { WHEEL } from './roev.js';
 
 const BUILDING_MAT = makeBuildingMaterial();
 
@@ -78,6 +79,7 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
 
     // пятно часовни на Покровской горе рисует chapel.js — коробка тут лишняя
     if (Math.hypot(cx - CHAPEL.x, cz - CHAPEL.z) < 12) continue;
+    if (Math.hypot(cx - WHEEL.x, cz - WHEEL.z) < 24) continue;
 
     const color = buildingColor(kind, rnd);
     const info = [seed / 997, height];
