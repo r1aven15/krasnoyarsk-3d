@@ -24,6 +24,8 @@ const METAL = new THREE.Color(0x767c81);
 const LAMP = new THREE.Color(0xf2ead2);
 const FIR = new THREE.Color(0x27452c);
 const FIR_LIGHT = new THREE.Color(0x2f5233);
+const PAINT = new THREE.Color(0xd8d6cc);
+const ASPHALT_LIFT = 0.45;  // верх асфальта кольца: heightAt + ROAD_LIFT + style.y + CURB
 
 const MAT = makeFlatMaterial();
 
@@ -67,6 +69,42 @@ function rectPad(mb, cx, cz, w, l, angle, y, color) {
     ring[i * 2 + 1] = cz + u * sa + v * ca;
   });
   polygonInto(mb, ring, y, color);
+}
+
+/** Разметка кольца: пунктир между полосами и зебры на въездах. */
+function ringMarkings(mb, cx, cz, angles) {
+  const paint = (x, z, w, l, a) => {
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ring = new Float64Array(8);
+    [[-w / 2, -l / 2], [w / 2, -l / 2], [w / 2, l / 2], [-w / 2, l / 2]].forEach(([u, v], i) => {
+      const px = x + u * ca - v * sa;
+      const pz = z + u * sa + v * ca;
+      ring[i * 2] = px;
+      ring[i * 2 + 1] = pz;
+    });
+    let y = 0;
+    for (let i = 0; i < 4; i++) y = Math.max(y, heightAt(ring[i * 2], ring[i * 2 + 1]));
+    polygonInto(mb, ring, y + ASPHALT_LIFT, PAINT);
+  };
+
+  for (const r of [56.5, 63.5]) {
+    const step = 8 / r;
+    for (let a = 0; a < Math.PI * 2; a += step) {
+      const am = a + 1.5 / r;
+      paint(cx + Math.cos(am) * r, cz + Math.sin(am) * r, 0.34, 3.0, am);
+    }
+  }
+
+  // зебры поперёк кольца — на въездах, там где к кругу подходят магистрали
+  for (const deg of angles) {
+    const a = (deg * Math.PI) / 180;
+    for (let k = -3; k <= 3; k++) {
+      const off = k * 1.15;
+      const r = 60 + off;
+      paint(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.5, 4.6 + 8, a);
+    }
+  }
 }
 
 function lampPost(mb, x, z, y, h) {
@@ -132,13 +170,18 @@ export function buildPredmost() {
   const curb = new MeshBuilder();
   annulus(curb, cx, cz, R - 1.1, R, y + 0.02, CURB, 72);
 
+  const marks = new MeshBuilder();
+  ringMarkings(marks, cx, cz, [10, 65, 130, 195, 250, 300]);
+
   const group = new THREE.Group();
   group.name = 'predmost';
   const mesh = new THREE.Mesh(mb.geometry(), MAT);
   mesh.name = 'predmost';
   const grassMesh = new THREE.Mesh(grass.geometry(), MAT);
   grassMesh.name = 'predmost-grass';
-  group.add(grassMesh, mesh, new THREE.Mesh(curb.geometry(), MAT));
+  const markMesh = new THREE.Mesh(marks.geometry(), MAT);
+  markMesh.name = 'predmost-marks';
+  group.add(grassMesh, mesh, new THREE.Mesh(curb.geometry(), MAT), markMesh);
   return group;
 }
 
