@@ -8,6 +8,8 @@ import { buildRoevRuchei } from './roev.js';
 import { buildBkz } from './bkz.js';
 import { buildBigBen, BIGBEN } from './bigben.js';
 import { buildYarygin } from './yarygin.js';
+import { FarTerrain } from './ground.js';
+import { heightAt } from '../core/terrain.js';
 
 function rectDist(px, pz, cx, cz) {
   const minx = cx * CELL, maxx = minx + CELL;
@@ -15,6 +17,29 @@ function rectDist(px, pz, cx, cz) {
   const dx = Math.max(minx - px, 0, px - maxx);
   const dz = Math.max(minz - pz, 0, pz - maxz);
   return Math.hypot(dx, dz);
+}
+
+
+/** Отметка настила моста: профиль по оси (у берегов ниже, к середине выше). */
+function deckAtOnBridge(bridge, x, z) {
+  const { axis, ys } = bridge;
+  if (!axis || !ys) return bridge.deck;
+  let best = Infinity;
+  let y = bridge.deck;
+  for (let i = 0; i + 3 < axis.length; i += 2) {
+    const ax = axis[i], az = axis[i + 1];
+    const dx = axis[i + 2] - ax, dz = axis[i + 3] - az;
+    const len2 = dx * dx + dz * dz;
+    let t = len2 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const d = (x - (ax + dx * t)) ** 2 + (z - (az + dz * t)) ** 2;
+    if (d < best) {
+      best = d;
+      const j = i / 2;
+      y = ys[j] + (ys[j + 1] - ys[j]) * t;
+    }
+  }
+  return y;
 }
 
 export class World {
@@ -32,6 +57,7 @@ export class World {
     this.districts = [];
     this.stats = { loaded: 0, buildings: 0, tris: 0 };
     this._scanTimer = 0;
+    this.farGround = null;
   }
 
   async loadBase(onProgress = () => {}) {
@@ -43,12 +69,13 @@ export class World {
     this.water = buildWater(waterData);
     this.scene.add(this.water.group);
     onProgress(0.5, 'Енисей и набережные');
+    this.farGround = new FarTerrain(this.scene);
     const lm = await fetchJSON('data/landmarks.json');
     this.landmarks = new Landmarks(this.scene, lm, meta.poiKinds);
     this.scene.add(buildRoevRuchei());
     this.scene.add(buildBkz());
     // башня стоит на крыше администрации: 8 этажей, 276 дм по OSM
-    this.scene.add(buildBigBen({ base: 27.6 }));
+    this.scene.add(buildBigBen({ base: heightAt(BIGBEN.x, BIGBEN.z) + 27.6 }));
     this.scene.add(buildYarygin());
     this.districts = lm.districts;
     onProgress(0.65, 'ориентиры');
@@ -143,6 +170,7 @@ export class World {
       this._scan(pos.x, pos.z);
     }
     this._pump();
+    if (this.farGround) this.farGround.update(pos.x, pos.z);
   }
 
   queryBuildings(x, z, radius) {
@@ -168,17 +196,22 @@ export class World {
   }
 
   isOnBridge(x, z) {
+    return this.bridgeDeckAt(x, z) !== null;
+  }
+
+  /** Высота настила моста под точкой или null, если точки нет ни на одном мосту. */
+  bridgeDeckAt(x, z) {
     const [cx, cz] = cellOf(x, z);
     for (let i = -1; i <= 1; i++) {
       for (let j = -1; j <= 1; j++) {
         const cell = this.cells.get(cellKey(cx + i, cz + j));
         if (!cell) continue;
-        for (const ring of cell.bridges) {
-          if (pointInRing(x, z, ring)) return true;
+        for (const bridge of cell.bridges) {
+          if (pointInRing(x, z, bridge.ring)) return deckAtOnBridge(bridge, x, z);
         }
       }
     }
-    return false;
+    return null;
   }
 
   nearestStreet(x, z, maxDist = 40) {

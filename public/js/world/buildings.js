@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, polygonInto } from './gfx.js';
 import { makeBuildingMaterial } from '../core/materials.js';
+import { heightAt } from '../core/terrain.js';
 import { CHAPEL } from './chapel.js';
 import { WHEEL } from './roev.js';
 import { BKZ } from './bkz.js';
@@ -86,7 +87,17 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
     if (Math.hypot(cx - ARENA.x, cz - ARENA.z) < 95) continue;
 
     const color = buildingColor(kind, rnd);
-    const info = [seed / 997, height];
+
+    // крыша ровная и по верхней точке пятна, а низ стены идёт по земле:
+    // на склоне дом не висит в воздухе и не уходит окнами в грунт
+    let top = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const h = heightAt(ring[i * 2], ring[i * 2 + 1]);
+      if (h > top) top = h;
+    }
+    top += height;
+    // третья компонента — низ дома: окна считаются от земли, а не от нуля мира
+    const info = [seed / 997, height, top - height];
 
     // сторона, куда смотрит стена, берётся из обхода контура, а не из
     // направления на центр пятна: у Г-образных домов центр лежит сбоку,
@@ -105,16 +116,17 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
       const len = Math.hypot(dx, dz);
       if (len < 0.05) continue;
 
+      const by = Math.min(heightAt(ax, az), heightAt(bx, bz)) - 2.5;
       if (ccw) {
         const nx = dz / len, nz = -dx / len;
-        mb.quad(ax, 0, az, ax, height, az, bx, height, bz, bx, 0, bz, nx, 0, nz, color, info);
+        mb.quad(ax, by, az, ax, top, az, bx, top, bz, bx, by, bz, nx, 0, nz, color, info);
       } else {
         const nx = -dz / len, nz = dx / len;
-        mb.quad(ax, 0, az, bx, 0, bz, bx, height, bz, ax, height, az, nx, 0, nz, color, info);
+        mb.quad(ax, by, az, bx, by, bz, bx, top, bz, ax, top, az, nx, 0, nz, color, info);
       }
     }
 
-    polygonInto(mb, ring, height, color, info);
+    polygonInto(mb, ring, top, color, info);
 
     // контактная «тень» у земли — тонкая тёмная полоса по периметру
     if (height > 8) {
@@ -127,10 +139,12 @@ export function buildBuildings(list, ox, oz, kinds, colliders) {
         if (len < 0.05) continue;
         const nx = (ccw ? dz : -dz) / len, nz = (ccw ? -dx : dx) / len;
         const off = 1.1;
-        mb.quad(ax + nx * 0.05, 0.03, az + nz * 0.05,
-          bx + nx * 0.05, 0.03, bz + nz * 0.05,
-          bx + nx * off, 0.03, bz + nz * off,
-          ax + nx * off, 0.03, az + nz * off,
+        const ay = heightAt(ax, az) + 0.06;
+        const by = heightAt(bx, bz) + 0.06;
+        mb.quad(ax + nx * 0.05, ay, az + nz * 0.05,
+          bx + nx * 0.05, by, bz + nz * 0.05,
+          bx + nx * off, by, bz + nz * off,
+          ax + nx * off, ay, az + nz * off,
           0, 1, 0, shadow, info);
       }
     }

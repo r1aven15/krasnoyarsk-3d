@@ -5,6 +5,8 @@ import { buildRoads } from './roads.js';
 import { buildLanduse } from './landuse.js';
 import { buildTrees } from './trees.js';
 import { buildLamps } from './props.js';
+import { buildCellGround } from './ground.js';
+import { displaceToTerrain, refineForTerrain } from './gfx.js';
 
 /**
  * Собирает все меши одной клетки 1×1 км.
@@ -20,9 +22,15 @@ export function buildCell(data, cx, cz, meta, opts) {
   let bridges = [];
   let segments = [];
 
+  const ground = buildCellGround(cx, cz);
+  group.add(ground);
+  geoms.push(ground.geometry);
+
   if (data.l && data.l.length) {
     const mesh = buildLanduse(data.l, ox, oz, meta.landuseKinds);
     if (mesh) {
+      mesh.geometry = refineForTerrain(mesh.geometry, 0.15, 10);
+      displaceToTerrain(mesh.geometry, 0);
       group.add(mesh);
       geoms.push(mesh.geometry);
     }
@@ -36,8 +44,14 @@ export function buildCell(data, cx, cz, meta, opts) {
 
   if (data.r && data.r.length) {
     const res = buildRoads(data.r, ox, oz, data.names || []);
+    res.mesh.geometry = refineForTerrain(res.mesh.geometry, 0.08);
+    displaceToTerrain(res.mesh.geometry, 0);
     group.add(res.mesh);
     geoms.push(res.mesh.geometry);
+    if (res.bridgeMesh) {
+      group.add(res.bridgeMesh);
+      geoms.push(res.bridgeMesh.geometry);
+    }
     bridges = res.bridges;
     segments = res.segments;
 

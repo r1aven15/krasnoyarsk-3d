@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { heightAt } from '../core/terrain.js';
 import { mergeGeometries } from './gfx.js';
 import { buildChapel, isChapel } from './chapel.js';
 
@@ -66,8 +67,9 @@ export class Landmarks {
       light: new THREE.MeshBasicMaterial({ color: 0xfff0c0 }),
     };
 
+    // маркеры ставятся на землю: высоты в данных — над уровнем земли, не над нулём мира
     const add = (geo, mat, x, y, z) => {
-      geo.translate(x, y, z);
+      geo.translate(x, y + heightAt(x, z), z);
       geoms.push({ geo, mat });
     };
 
@@ -127,7 +129,7 @@ export class Landmarks {
         }));
         const height = 4.6;
         sprite.scale.set(height * aspect, height, 1);
-        sprite.position.set(x, (h || 10) + (kind === 'tower' ? (poi.h || 45) * 0.45 : 16), z);
+        sprite.position.set(x, heightAt(x, z) + (h || 10) + (kind === 'tower' ? (poi.h || 45) * 0.45 : 16), z);
         sprite.visible = false;
         this.group.add(sprite);
         this.labels.push({ sprite, x, z, base: sprite.position.y, kind, aspect });

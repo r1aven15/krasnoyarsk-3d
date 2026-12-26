@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { MeshBuilder, stripInto, wallInto, boxInto } from './gfx.js';
+import { MeshBuilder, stripInto, wallInto, boxInto, polygonInto } from './gfx.js';
 import { makeFlatMaterial } from '../core/materials.js';
 import { WATER_LEVEL } from '../core/geo.js';
+import { heightAt } from '../core/terrain.js';
 
 const FLAT_MAT = makeFlatMaterial();
+// настил чуть выше травы: на склонах газон иначе местами перекрывает асфальт
+const ROAD_LIFT = 0.28;
 
 const ROAD_STYLE = {
   highway: { color: 0x3a3d42, y: 0.060, sidewalk: 4.5 },
@@ -19,6 +22,186 @@ const ROAD_STYLE = {
 const SIDEWALK = new THREE.Color(0x76766e);
 const CONCRETE = new THREE.Color(0x8e8d86);
 const RAIL = new THREE.Color(0x9aa0a4);
+const ARCH = new THREE.Color(0x938f85);
+const ARCH_SHADE = new THREE.Color(0x7b776e);
+
+const DECK_SLAB = 0.55;  // плита проезжей части
+const BEAM_H = 2.1;      // фасадная балка под настилом
+const RIB_W = 2.7;       // ширина арки-ребра
+const RIB_T = 1.8;       // толщина ребра
+const RIB_INSET = 3.1;   // ребро отстоит от кромки настила
+const BRIDGE_H = 27;     // высота настила Коммунального моста над водой, м
+const RAMP = 0.3;        // доля длины моста на въездной уклон
+const POLE = new THREE.Color(0xb9bdc0);
+const LAMP_HEAD = new THREE.Color(0xf3e6c4);
+
+/**
+ * Четырёхугольник с гарантированной лицевой стороной: порядок вершин
+ * подбирается по знаку тройного произведения, поэтому грань не вывернется.
+ */
+function face(target, a, b, c, d, nx, ny, nz, color) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - b[0], vy = c[1] - b[1], vz = c[2] - b[2];
+  const crx = uy * vz - uz * vy;
+  const cry = uz * vx - ux * vz;
+  const crz = ux * vy - uy * vx;
+  const ok = crx * nx + cry * ny + crz * nz >= 0;
+  if (ok) {
+    target.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, color);
+  } else {
+    target.quad(a[0], a[1], a[2], d[0], d[1], d[2], c[0], c[1], c[2], b[0], b[1], b[2], nx, ny, nz, color);
+  }
+}
+
+/** Восьмигранная призма — бык моста: в плане овал, а не коробка. */
+function octPrism(target, cx, cz, rx, rz, y0, y1, color, rxTop = rx, rzTop = rz) {
+  const bottom = [];
+  const top = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    bottom.push([cx + Math.cos(a) * rx, y0, cz + Math.sin(a) * rz]);
+    top.push([cx + Math.cos(a) * rxTop, y1, cz + Math.sin(a) * rzTop]);
+  }
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8;
+    const dx = bottom[j][0] - bottom[i][0];
+    const dz = bottom[j][2] - bottom[i][2];
+    const len = Math.hypot(dx, dz) || 1;
+    face(target, bottom[i], top[i], top[j], bottom[j], dz / len, 0, -dx / len, color);
+  }
+  const ring = new Float64Array(16);
+  for (let i = 0; i < 8; i++) {
+    ring[i * 2] = top[i][0];
+    ring[i * 2 + 1] = top[i][2];
+  }
+  polygonInto(target, ring, y1, color);
+}
+
+/**
+ * Бык Коммунального моста: цоколь под водой, тело и карниз, с которого
+ * пружинят арки. На фото быки широкие, овальные, с широкой пятой.
+ */
+function bridgePier(target, px, pz, half, spring, bottom) {
+  const across = Math.max(11, half * 1.9);
+  const along = Math.max(7.5, half * 1.25);
+  const ledge = spring - 1.5;
+  octPrism(target, px, pz, along, across, bottom, ledge, ARCH_SHADE);
+  octPrism(target, px, pz, along * 0.9, across * 0.94, ledge, ledge + 1.15, ARCH);
+  // карниз-полка: от неё визуально начинается арка
+  octPrism(target, px, pz, along * 1.02, across * 1.02, ledge + 1.15, ledge + 1.55, CONCRETE, along * 0.86, across * 0.9);
+}
+
+/**
+ * Арочный пролёт: две тонкие арки-ребра на быках, между ребром и плитой —
+ * частые надсводные стойки. На фото стойки короткие в замке и длинные у пят,
+ * а балка настила идёт поверх арок сплошной лентой.
+ */
+function archSpan(target, ax, az, bx, bz, half, deckFn, spring, rise) {
+  const dx = bx - ax, dz = bz - az;
+  const len = Math.hypot(dx, dz) || 1;
+  const nx = -dz / len, nz = dx / len;
+  const slabAt = (t) => deckFn(t) - DECK_SLAB;
+  const curve = (t) => spring + rise * Math.sin(Math.PI * t);
+  const samples = Math.max(12, Math.round(len / 9));
+
+  for (const sgn of [1, -1]) {
+    const outward = [nx * sgn, 0, nz * sgn];
+    const c = (half - RIB_INSET) * sgn;
+    const inner = (c - RIB_W / 2) * sgn;
+    const outer = (c + RIB_W / 2) * sgn;
+    const at = (x, z, off, y) => [x + nx * off, y, z + nz * off];
+
+    for (let i = 0; i < samples; i++) {
+      const t0 = i / samples;
+      const t1 = (i + 1) / samples;
+      const x0 = ax + dx * t0, z0 = az + dz * t0;
+      const x1 = ax + dx * t1, z1 = az + dz * t1;
+      const y0 = curve(t0), y1 = curve(t1);
+      // боковые грани ребра
+      face(target,
+        at(x0, z0, outer, y0), at(x1, z1, outer, y1),
+        at(x1, z1, outer, y1 + RIB_T), at(x0, z0, outer, y0 + RIB_T),
+        outward[0], 0, outward[2], ARCH);
+      face(target,
+        at(x0, z0, inner, y0), at(x1, z1, inner, y1),
+        at(x1, z1, inner, y1 + RIB_T), at(x0, z0, inner, y0 + RIB_T),
+        -outward[0], 0, -outward[2], ARCH_SHADE);
+      // низ и верх ребра
+      face(target,
+        at(x0, z0, inner, y0), at(x1, z1, inner, y1),
+        at(x1, z1, outer, y1), at(x0, z0, outer, y0),
+        0, -1, 0, ARCH_SHADE);
+      face(target,
+        at(x0, z0, inner, y0 + RIB_T), at(x1, z1, inner, y1 + RIB_T),
+        at(x1, z1, outer, y1 + RIB_T), at(x0, z0, outer, y0 + RIB_T),
+        0, 1, 0, ARCH);
+    }
+
+    // надсводные стойки: от верха ребра до плиты настила
+    const cols = Math.max(4, Math.round(len / 7.4));
+    for (let k = 0; k <= cols; k++) {
+      const t = k / cols;
+      const x = ax + dx * t, z = az + dz * t;
+      const yTop = curve(t) + RIB_T;
+      const slab = slabAt(t);
+      if (slab - yTop < 0.9) continue;
+      const w = 0.75;
+      const pts = [at(x, z, inner + w, yTop), at(x, z, outer - w, yTop)];
+      const cxp = (pts[0][0] + pts[1][0]) / 2;
+      const czp = (pts[0][2] + pts[1][2]) / 2;
+      boxInto(target, cxp, (yTop + slab) / 2, czp,
+        Math.abs(outer - inner) - w * 2 + 1.0, slab - yTop, w * 2 + 0.6, CONCRETE);
+    }
+  }
+
+  // поперечные связи в замке: на фото арки стянуты балкой под настилом
+  const mid = 0.5;
+  const mx = ax + dx * mid, mz = az + dz * mid;
+  const yMid = curve(mid) + RIB_T;
+  const slabMid = slabAt(mid);
+  if (slabMid - yMid > 0.6) {
+    boxInto(target, mx, (yMid + slabMid) / 2, mz, 1.2, slabMid - yMid, half * 2 - RIB_INSET, CONCRETE);
+  }
+}
+
+/** Фонарь на настиле: стойка, кронштейн внутрь и плафон — ритм фото моста. */
+function bridgeLamp(target, x, z, nx, nz, half, deck, sgn) {
+  const px = x + nx * (half - 0.45) * sgn;
+  const pz = z + nz * (half - 0.45) * sgn;
+  boxInto(target, px, deck + 4.3, pz, 0.26, 8.6, 0.26, POLE);
+  const ax = px - nx * 1.15 * sgn;
+  const az = pz - nz * 1.15 * sgn;
+  boxInto(target, ax, deck + 8.62, az, 0.5, 0.2, 0.5, POLE);
+  boxInto(target, ax - nx * 0.55 * sgn, deck + 8.45, az - nz * 0.55 * sgn, 0.9, 0.22, 0.42, LAMP_HEAD);
+}
+
+/** Сглаживание 0..1. */
+function smooth01(x) {
+  return x * x * (3 - 2 * x);
+}
+
+/** Полоса по ломаной с профилем высот: на каждую точку своя отметка. */
+function stripProfileInto(target, pts, half, ys, dy, color) {
+  const n = pts.length / 2;
+  for (let i = 0; i < n - 1; i++) {
+    const i0 = i, i1 = i + 1;
+    let dx0 = 0, dz0 = 0, dx1 = 0, dz1 = 0;
+    if (i > 0) { dx0 += pts[i0 * 2] - pts[i0 * 2 - 2]; dz0 += pts[i0 * 2 + 1] - pts[i0 * 2 - 1]; }
+    dx0 += pts[i1 * 2] - pts[i0 * 2]; dz0 += pts[i1 * 2 + 1] - pts[i0 * 2 + 1];
+    dx1 += pts[i1 * 2] - pts[i0 * 2]; dz1 += pts[i1 * 2 + 1] - pts[i0 * 2 + 1];
+    if (i < n - 2) { dx1 += pts[i1 * 2 + 2] - pts[i1 * 2]; dz1 += pts[i1 * 2 + 3] - pts[i1 * 2 + 1]; }
+    const l0 = Math.hypot(dx0, dz0) || 1;
+    const l1 = Math.hypot(dx1, dz1) || 1;
+    const n0x = -dz0 / l0, n0z = dx0 / l0;
+    const n1x = -dz1 / l1, n1z = dx1 / l1;
+    face(target,
+      [pts[i0 * 2] + n0x * half, ys[i0] + dy, pts[i0 * 2 + 1] + n0z * half],
+      [pts[i1 * 2] + n1x * half, ys[i1] + dy, pts[i1 * 2 + 1] + n1z * half],
+      [pts[i1 * 2] - n1x * half, ys[i1] + dy, pts[i1 * 2 + 1] - n1z * half],
+      [pts[i0 * 2] - n0x * half, ys[i0] + dy, pts[i0 * 2 + 1] - n0z * half],
+      0, 1, 0, color);
+  }
+}
 
 function bridgeRing(pts, half) {
   const n = pts.length / 2;
@@ -47,16 +230,18 @@ function bridgeRing(pts, half) {
 
 export function buildRoads(list, ox, oz, names) {
   const mb = new MeshBuilder();
+  // мосты живут отдельным мешем: их настил держим на уровне берега, а не рельефа
+  const bm = new MeshBuilder();
   const bridges = [];
   const segments = [];
   const color = new THREE.Color();
 
   for (let ri = 0; ri < list.length; ri++) {
     const [flat, group, flags, nameIdx, widthDm] = list[ri];
-    const n = flat.length / 2;
+    let n = flat.length / 2;
     if (n < 2) continue;
     const style = ROAD_STYLE[group] || ROAD_STYLE.street;
-    const pts = new Float64Array(n * 2);
+    let pts = new Float64Array(n * 2);
     for (let i = 0; i < n; i++) {
       pts[i * 2] = flat[i * 2] / 10 + ox;
       pts[i * 2 + 1] = flat[i * 2 + 1] / 10 + oz;
@@ -64,52 +249,225 @@ export function buildRoads(list, ox, oz, names) {
     const half = Math.max(1.0, widthDm / 20);
     const isBridge = (flags & 1) !== 0;
 
+    // ось длинного моста разбиваем с шагом ~10 м: у ОСМ-линии часто всего две
+    // точки, и профиль настила не успевает подняться к середине реки
+    if (isBridge) {
+      let totalLen = 0;
+      for (let i = 1; i < n; i++) {
+        totalLen += Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+      }
+      if (totalLen > 140 && n < 40) {
+        const count = Math.max(2, Math.round(totalLen / 10) + 1);
+        const rp = new Float64Array(count * 2);
+        for (let k = 0; k < count; k++) {
+          const d = (totalLen * k) / (count - 1);
+          let acc = 0;
+          for (let i = 1; i < n; i++) {
+            const ax = pts[i * 2 - 2], az = pts[i * 2 - 1];
+            const bx = pts[i * 2], bz = pts[i * 2 + 1];
+            const seg = Math.hypot(bx - ax, bz - az);
+            if (acc + seg >= d || i === n - 1) {
+              const t = seg ? Math.min(1, (d - acc) / seg) : 0;
+              rp[k * 2] = ax + (bx - ax) * t;
+              rp[k * 2 + 1] = az + (bz - az) * t;
+              break;
+            }
+            acc += seg;
+          }
+        }
+        pts = rp;
+        n = count;
+      }
+    }
+
+    // профиль настила: у берегов мост садится на землю, к середине поднимается
+    // до проектной высоты (у Коммунального — 27 м над водой)
+    const cum = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+    }
+    const total = cum[n - 1];
+    const longBridge = isBridge && total > 140;
+
+    let waterY = Infinity;
+    if (longBridge) {
+      for (let i = 0; i < n; i++) waterY = Math.min(waterY, heightAt(pts[i * 2], pts[i * 2 + 1]));
+      for (let i = 0; i < n - 1; i++) {
+        waterY = Math.min(waterY, heightAt(
+          (pts[i * 2] + pts[i * 2 + 2]) / 2,
+          (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2,
+        ));
+      }
+    }
+
+    const ys = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      ys[i] = heightAt(pts[i * 2], pts[i * 2 + 1]) + style.y + ROAD_LIFT;
+    }
+    if (longBridge) {
+      const goal = waterY + BRIDGE_H;
+      for (let i = 0; i < n; i++) {
+        const t = total ? cum[i] / total : 0;
+        const hump = smooth01(Math.min(1, t / RAMP)) * smooth01(Math.min(1, (1 - t) / RAMP));
+        ys[i] += Math.max(0, goal - ys[i]) * hump;
+      }
+    }
+
+    const target = isBridge ? bm : mb;
     if (style.sidewalk > 0) {
-      stripInto(mb, pts, half + style.sidewalk, style.y - 0.012, SIDEWALK);
+      if (isBridge) stripProfileInto(target, pts, half + style.sidewalk, ys, -0.012, SIDEWALK);
+      else stripInto(target, pts, half + style.sidewalk, style.y + ROAD_LIFT - 0.012, SIDEWALK);
     }
     color.setHex(style.color);
-    stripInto(mb, pts, half, style.y, color);
+    if (isBridge) stripProfileInto(target, pts, half, ys, 0, color);
+    else stripInto(target, pts, half, style.y + ROAD_LIFT, color);
 
     if (isBridge) {
-      const rev = new Float64Array(n * 2);
-      for (let i = 0; i < n; i++) {
-        rev[i * 2] = pts[(n - 1 - i) * 2];
-        rev[i * 2 + 1] = pts[(n - 1 - i) * 2 + 1];
-      }
-      wallInto(mb, pts, half, style.y, style.y - 1.7, CONCRETE);
-      wallInto(mb, rev, half, style.y, style.y - 1.7, CONCRETE);
+      // фасадная балка, перила и карниз идут по профилю настила
       for (let i = 0; i < n - 1; i++) {
         const ax = pts[i * 2], az = pts[i * 2 + 1];
         const bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
+        const ya = ys[i], yb = ys[i + 1];
         const dx = bx - ax, dz = bz - az;
         const len = Math.hypot(dx, dz) || 1;
         const nx = -dz / len, nz = dx / len;
         for (const sgn of [1, -1]) {
           const offx = nx * half * sgn, offz = nz * half * sgn;
-          mb.quad(
-            ax + offx, style.y, az + offz,
-            bx + offx, style.y, bz + offz,
-            bx + offx, style.y + 1.05, bz + offz,
-            ax + offx, style.y + 1.05, az + offz,
-            -nx * sgn, 0, -nz * sgn, RAIL,
-          );
+          // фасадная балка
+          face(bm,
+            [ax + offx, ya, az + offz], [bx + offx, yb, bz + offz],
+            [bx + offx, yb - BEAM_H, bz + offz], [ax + offx, ya - BEAM_H, az + offz],
+            nx * sgn, 0, nz * sgn, CONCRETE);
+          // парапет: бетонный бортик снизу, металлические перила сверху
+          face(bm,
+            [ax + offx, ya + 0.46, az + offz], [bx + offx, yb + 0.46, bz + offz],
+            [bx + offx, yb, bz + offz], [ax + offx, ya, az + offz],
+            -nx * sgn, 0, -nz * sgn, SIDEWALK);
+          // верхняя труба перил
+          face(bm,
+            [ax + offx, ya + 1.06, az + offz], [bx + offx, yb + 1.06, bz + offz],
+            [bx + offx, yb + 0.92, bz + offz], [ax + offx, ya + 0.92, az + offz],
+            -nx * sgn, 0, -nz * sgn, RAIL);
+          // средняя тяга
+          face(bm,
+            [ax + offx, ya + 0.78, az + offz], [bx + offx, yb + 0.78, bz + offz],
+            [bx + offx, yb + 0.70, bz + offz], [ax + offx, ya + 0.70, az + offz],
+            -nx * sgn, 0, -nz * sgn, RAIL);
+          // карниз-полка под балкой
+          const lip = nx * 0.45 * sgn, lipz = nz * 0.45 * sgn;
+          face(bm,
+            [ax + offx, ya - BEAM_H, az + offz], [bx + offx, yb - BEAM_H, bz + offz],
+            [bx + offx + lip, yb - BEAM_H + 0.3, bz + offz + lipz],
+            [ax + offx + lip, ya - BEAM_H + 0.3, az + offz + lipz],
+            -nx * sgn, -0.7, -nz * sgn, ARCH_SHADE);
+          // стойки перил
+          const posts = Math.floor(len / 3.2);
+          for (let k = 0; k <= posts; k++) {
+            const t = posts ? k / posts : 0;
+            const px = ax + dx * t + offx, pz = az + dz * t + offz;
+            const py = ya + (yb - ya) * t;
+            boxInto(bm, px, py + 0.76, pz, 0.12, 0.62, 0.12, RAIL);
+          }
         }
       }
-      // опоры
-      let acc = 0;
-      for (let i = 0; i < n - 1; i++) {
-        const ax = pts[i * 2], az = pts[i * 2 + 1];
-        const bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
-        const len = Math.hypot(bx - ax, bz - az);
-        acc += len;
-        if (acc > 34) {
-          acc = 0;
-          const px = (ax + bx) / 2, pz = (az + bz) / 2;
-          boxInto(mb, px, (WATER_LEVEL - 3 + style.y - 1.7) / 2, pz,
-            3.6, Math.max(1, style.y - 1.7 - (WATER_LEVEL - 3)), 3.6, CONCRETE);
+
+      const deckAtDist = (d) => {
+        if (d <= 0) return ys[0];
+        for (let i = 1; i < n; i++) {
+          if (cum[i] >= d) {
+            const span = cum[i] - cum[i - 1] || 1;
+            return ys[i - 1] + (ys[i] - ys[i - 1]) * ((d - cum[i - 1]) / span);
+          }
+        }
+        return ys[n - 1];
+      };
+      const ptAt = (dist) => {
+        for (let i = 1; i < n; i++) {
+          if (cum[i] >= dist) {
+            const span = cum[i] - cum[i - 1] || 1;
+            const t = (dist - cum[i - 1]) / span;
+            return [
+              pts[i * 2 - 2] + (pts[i * 2] - pts[i * 2 - 2]) * t,
+              pts[i * 2 - 1] + (pts[i * 2 + 1] - pts[i * 2 - 1]) * t,
+            ];
+          }
+        }
+        return [pts[(n - 1) * 2], pts[(n - 1) * 2 + 1]];
+      };
+
+      const foot = waterY + WATER_LEVEL - 3;
+      if (longBridge) {
+        // пять арочных пролётов Коммунального моста по 158 м (Википедия)
+        const spans = Math.min(6, Math.max(2, Math.round(total / 158)));
+        const spring = waterY + 5.2;
+        const cut = [0];
+        const step = total / spans;
+        let next = step;
+        for (let i = 1; i < n; i++) {
+          if (cum[i] >= next && i < n - 1) {
+            cut.push(cum[i]);
+            next += step;
+          }
+        }
+        cut.push(total);
+
+        for (let k = 0; k < cut.length - 1; k++) {
+          const [ax, az] = ptAt(cut[k]);
+          const [bx, bz] = ptAt(cut[k + 1]);
+          const d0 = cut[k], d1 = cut[k + 1];
+          let lowest = Infinity;
+          for (let q = 0; q <= 6; q++) {
+            lowest = Math.min(lowest, deckAtDist(d0 + (d1 - d0) * (q / 6)));
+          }
+          const rise = Math.max(3.0, lowest - DECK_SLAB - BEAM_H - spring - 1.1);
+          archSpan(bm, ax, az, bx, bz, half, (t) => deckAtDist(d0 + (d1 - d0) * t), spring, rise);
+        }
+        for (let k = 0; k < cut.length; k++) {
+          const [px, pz] = ptAt(cut[k]);
+          const bottom = Math.min(foot, heightAt(px, pz) - 4);
+          bridgePier(bm, px, pz, half, spring, bottom);
+        }
+        // устои на берегах: широкие откосы, в них упирается настил
+        for (const k of [0, cut.length - 1]) {
+          const [px, pz] = ptAt(cut[k]);
+          const bottom = heightAt(px, pz) - 3;
+          octPrism(bm, px, pz, Math.max(11, half * 1.6), Math.max(13, half * 2.1),
+            bottom, deckAtDist(cut[k]) - BEAM_H, ARCH_SHADE);
+        }
+        // фонари по кромкам настила: на фото это главный вертикальный ритм
+        const LAMP_STEP = 28;
+        for (let i = 0; i < n - 1; i++) {
+          const ax = pts[i * 2], az = pts[i * 2 + 1];
+          const bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
+          const seglen = Math.hypot(bx - ax, bz - az) || 1;
+          const nx = -(bz - az) / seglen, nz = (bx - ax) / seglen;
+          let d = LAMP_STEP;
+          for (; d <= seglen; d += LAMP_STEP) {
+            const t = d / seglen;
+            const lx = ax + (bx - ax) * t, lz = az + (bz - az) * t;
+            const ly = ys[i] + (ys[i + 1] - ys[i]) * t;
+            bridgeLamp(bm, lx, lz, nx, nz, half + style.sidewalk * 0.4, ly, 1);
+            bridgeLamp(bm, lx, lz, nx, nz, half + style.sidewalk * 0.4, ly, -1);
+          }
+        }
+      } else {
+        // короткие мосты: обычные опоры через 34 м
+        let acc = 0;
+        for (let i = 0; i < n - 1; i++) {
+          const ax = pts[i * 2], az = pts[i * 2 + 1];
+          const bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
+          const len = Math.hypot(bx - ax, bz - az);
+          acc += len;
+          if (acc > 34) {
+            acc = 0;
+            const px = (ax + bx) / 2, pz = (az + bz) / 2;
+            const top = (ys[i] + ys[i + 1]) / 2 - BEAM_H;
+            const bottom = Math.min(top - 1, heightAt(px, pz) - 2);
+            boxInto(bm, px, (bottom + top) / 2, pz, 3.6, Math.max(1, top - bottom), 3.6, CONCRETE);
+          }
         }
       }
-      bridges.push(bridgeRing(pts, half + 2.5));
+      bridges.push({ ring: bridgeRing(pts, half + 2.5), deck: ys[0], axis: pts, ys });
     }
 
     if (nameIdx >= 0) {
@@ -124,5 +482,7 @@ export function buildRoads(list, ox, oz, names) {
 
   const mesh = new THREE.Mesh(mb.geometry(), FLAT_MAT);
   mesh.name = 'roads';
-  return { mesh, bridges, segments };
+  const bridgeMesh = bm.empty ? null : new THREE.Mesh(bm.geometry(), FLAT_MAT);
+  if (bridgeMesh) bridgeMesh.name = 'bridges';
+  return { mesh, bridgeMesh, bridges, segments };
 }

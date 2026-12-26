@@ -11,6 +11,7 @@ import { latLonToWorld, pointInRing } from './core/geo.js';
 import { env, sharedUniforms } from './core/materials.js';
 import { updateLamps } from './world/props.js';
 import { buildHorizon } from './world/horizon.js';
+import { loadTerrain, heightAt } from './core/terrain.js';
 
 const errlog = document.getElementById('errlog');
 const origError = console.error.bind(console);
@@ -36,49 +37,7 @@ scene.add(camera);
 
 const sky = new Sky(scene);
 
-function makeGroundTexture() {
-  const size = 256;
-  const cv = document.createElement('canvas');
-  cv.width = size;
-  cv.height = size;
-  const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  let seed = 987654321;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < size * size; i++) {
-    const v = 214 + rnd() * 41;
-    img.data[i * 4] = v;
-    img.data[i * 4 + 1] = v;
-    img.data[i * 4 + 2] = v * 0.98;
-    img.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2600, 2600);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x3b3c35, map: makeGroundTexture() });
-// подложка уходит назад по глубине: иначе с высоты она перекрывает дороги и парки
-groundMaterial.polygonOffset = true;
-groundMaterial.polygonOffsetFactor = 4;
-groundMaterial.polygonOffsetUnits = 8;
-
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(70000, 70000).rotateX(-Math.PI / 2),
-  groundMaterial,
-);
-ground.position.y = -0.06;
-ground.name = 'ground';
-scene.add(ground);
-
+// земля приходит из клеток: buildCellGround() в world/cell.js
 const horizon = buildHorizon();
 scene.add(horizon);
 
@@ -104,7 +63,7 @@ player.touchMode = IS_TOUCH;
 
 const [SPAWN_X, SPAWN_Z] = latLonToWorld(56.0136, 92.8724);
 player.setPosition(SPAWN_X, SPAWN_Z, -2.2);
-camera.position.set(SPAWN_X, 1.72, SPAWN_Z);
+camera.position.set(SPAWN_X, heightAt(SPAWN_X, SPAWN_Z) + 1.72, SPAWN_Z);
 camera.rotation.set(0, -2.2, 0, 'YXZ');
 
 const ui = new UI({ poiKinds: [], map: null, cells: [] });
@@ -115,7 +74,9 @@ let showLabels = true;
 
 // ------------------------------------------------------------------ загрузка
 async function boot() {
-  ui.setProgress(0.02, 'данные OpenStreetMap');
+  ui.setProgress(0.02, 'рельеф города');
+  await loadTerrain();
+  ui.setProgress(0.12, 'данные OpenStreetMap');
   await world.loadBase((p, text) => ui.setProgress(p, text));
 
   ui.setProgress(0.68, 'застройка центра');
@@ -380,8 +341,12 @@ function frame(now) {
   player.update(dt);
   // небо и дальние сопки — фон, который едет за камерой: иначе на краю карты
   // камера выходит за их сферу и получается чёрное небо и «стена»
-  sky.dome.position.set(camera.position.x, 0, camera.position.z);
-  horizon.position.set(camera.position.x, 0, camera.position.z);
+  sky.dome.position.set(camera.position.x, heightAt(camera.position.x, camera.position.z), camera.position.z);
+  horizon.position.set(
+    camera.position.x,
+    heightAt(camera.position.x, camera.position.z) - 120,
+    camera.position.z,
+  );
   world.opts.radius = player.flying && player.pos.y > 30 ? Math.max(radiusBase, RADIUS_FLY) : radiusBase;
   world.update(player.pos, dt);
   world.landmarks.update(camera.position, showLabels && started);

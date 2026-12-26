@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { heightAt } from '../core/terrain.js';
 import { clamp, pointInRing } from '../core/geo.js';
 
 const EYE_STAND = 1.72;
@@ -94,7 +95,7 @@ export class Player {
   }
 
   setPosition(x, z, yaw = this.yaw) {
-    this.pos.set(x, EYE_STAND, z);
+    this.pos.set(x, this._groundHeight(x, z) + EYE_STAND, z);
     this.vel.set(0, 0, 0);
     this.yaw = yaw;
     this.pitch = 0;
@@ -109,8 +110,10 @@ export class Player {
     this.virtual.down = false;
   }
 
-  _groundHeight() {
-    return 0;
+  _groundHeight(x = this.pos.x, z = this.pos.z) {
+    // на мосту стоим на настиле, иначе — на земле по рельефу
+    const deck = this.world.bridgeDeckAt ? this.world.bridgeDeckAt(x, z) : null;
+    return deck === null ? heightAt(x, z) : deck;
   }
 
   update(dt) {
