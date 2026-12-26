@@ -1,28 +1,38 @@
 import * as THREE from 'three';
 import { MeshBuilder, stripInto, wallInto, boxInto, polygonInto } from './gfx.js';
-import { makeFlatMaterial } from '../core/materials.js';
+import { makeFlatMaterial, env } from '../core/materials.js';
 import { WATER_LEVEL } from '../core/geo.js';
 import { heightAt } from '../core/terrain.js';
 
 const FLAT_MAT = makeFlatMaterial();
 // настил чуть выше травы: на склонах газон иначе местами перекрывает асфальт
 const ROAD_LIFT = 0.28;
+// проезжая часть на 5 см выше тротуара: иначе ленты дерутся в буфере глубины
+const CURB = 0.05;
+// тропы и пешеходные площади кладём ниже асфальта: иначе «переходы» из OSM
+// ложатся светлыми заплатками прямо на проезжую часть
+const PATH_DROP = 0.06;
 
 const ROAD_STYLE = {
-  highway: { color: 0x3a3d42, y: 0.060, sidewalk: 4.5 },
-  street: { color: 0x43474c, y: 0.062, sidewalk: 4.0 },
+  highway: { color: 0x303338, y: 0.060, sidewalk: 4.5 },
+  street: { color: 0x383c41, y: 0.062, sidewalk: 4.0 },
   service: { color: 0x4b4e51, y: 0.064, sidewalk: 0 },
   pedestrian: { color: 0x6d675c, y: 0.066, sidewalk: 0 },
-  foot: { color: 0x8a8375, y: 0.072, sidewalk: 0 },
+  foot: { color: 0x7f796d, y: 0.072, sidewalk: 0 },
   steps: { color: 0x7b7468, y: 0.074, sidewalk: 0 },
   dirt: { color: 0x6a6052, y: 0.068, sidewalk: 0 },
   rail: { color: 0x544f49, y: 0.050, sidewalk: 0 },
 };
 
-const SIDEWALK = new THREE.Color(0x76766e);
+const SIDEWALK = new THREE.Color(0x63625c);
 const CONCRETE = new THREE.Color(0x8e8d86);
 const RAIL = new THREE.Color(0x9aa0a4);
 const ARCH = new THREE.Color(0x938f85);
+const GRANITE = new THREE.Color(0x7c4a41);   // облицовка быков у воды, как на фото
+// ночная подсветка арок: у Коммунального моста каждый пролёт в своём цвете
+const GLOW_COLORS = [0xd8402c, 0xe08a2c, 0x2f6fd0, 0x2fa65a, 0xc2439c, 0xe0c02c];
+const envNight = () => env.night;
+const GLOW_MAT = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false });
 const ARCH_SHADE = new THREE.Color(0x7b776e);
 
 const DECK_SLAB = 0.55;  // плита проезжей части
@@ -50,6 +60,44 @@ function face(target, a, b, c, d, nx, ny, nz, color) {
     target.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, color);
   } else {
     target.quad(a[0], a[1], a[2], d[0], d[1], d[2], c[0], c[1], c[2], b[0], b[1], b[2], nx, ny, nz, color);
+  }
+}
+
+/**
+ * Кромка вдоль ломаной между двумя отступами от оси (a < b, минус — левая
+ * сторона). Тротуары рисуем отдельными полосами сбоку: сплошная лента под
+ * проезжей частью давала z-fighting и просвечивала белыми накладками.
+ */
+function ribbon(target, pts, a, b, yAt, color) {
+  const n = pts.length / 2;
+  const nrm = (k) => {
+    const x = pts[k * 2], z = pts[k * 2 + 1];
+    let dx = 0, dz = 0;
+    if (k > 0) { dx += x - pts[k * 2 - 2]; dz += z - pts[k * 2 - 1]; }
+    if (k < n - 1) { dx += pts[k * 2 + 2] - x; dz += pts[k * 2 + 3] - z; }
+    let len = Math.hypot(dx, dz);
+    if (len < 1e-6) { dx = 1; dz = 0; len = 1; }
+    let scale = 1;
+    if (k > 0 && k < n - 1) {
+      const ax = x - pts[k * 2 - 2], az = z - pts[k * 2 - 1];
+      const bx = pts[k * 2 + 2] - x, bz = pts[k * 2 + 3] - z;
+      const la = Math.hypot(ax, az) || 1, lb = Math.hypot(bx, bz) || 1;
+      const dot = (ax / la) * (bx / lb) + (az / la) * (bz / lb);
+      scale = Math.min(2.6, 1 / Math.max(0.38, Math.sqrt((1 + dot) / 2)));
+    }
+    return [(-dz / len) * scale, (dx / len) * scale];
+  };
+  for (let i = 0; i < n - 1; i++) {
+    const [npx, npz] = nrm(i);
+    const [nqx, nqz] = nrm(i + 1);
+    const px = pts[i * 2], pz = pts[i * 2 + 1];
+    const qx = pts[i * 2 + 2], qz = pts[i * 2 + 3];
+    face(target,
+      [px + npx * a, yAt(i), pz + npz * a],
+      [qx + nqx * a, yAt(i + 1), qz + nqz * a],
+      [qx + nqx * b, yAt(i + 1), qz + nqz * b],
+      [px + npx * b, yAt(i), pz + npz * b],
+      0, 1, 0, color);
   }
 }
 
@@ -86,6 +134,9 @@ function bridgePier(target, px, pz, half, spring, bottom) {
   const along = Math.max(7.5, half * 1.25);
   const ledge = spring - 1.5;
   octPrism(target, px, pz, along, across, bottom, ledge, ARCH_SHADE);
+  // у воды быки облицованы красноватым гранитом — тёмная полоса на фото
+  octPrism(target, px, pz, along * 1.02, across * 1.02, bottom + 0.4, bottom + 4.6,
+    GRANITE, along * 1.0, across * 1.0);
   octPrism(target, px, pz, along * 0.9, across * 0.94, ledge, ledge + 1.15, ARCH);
   // карниз-полка: от неё визуально начинается арка
   octPrism(target, px, pz, along * 1.02, across * 1.02, ledge + 1.15, ledge + 1.55, CONCRETE, along * 0.86, across * 0.9);
@@ -96,7 +147,7 @@ function bridgePier(target, px, pz, half, spring, bottom) {
  * частые надсводные стойки. На фото стойки короткие в замке и длинные у пят,
  * а балка настила идёт поверх арок сплошной лентой.
  */
-function archSpan(target, ax, az, bx, bz, half, deckFn, spring, rise) {
+function archSpan(target, glow, glowColor, ax, az, bx, bz, half, deckFn, spring, rise) {
   const dx = bx - ax, dz = bz - az;
   const len = Math.hypot(dx, dz) || 1;
   const nx = -dz / len, nz = dx / len;
@@ -117,6 +168,14 @@ function archSpan(target, ax, az, bx, bz, half, deckFn, spring, rise) {
       const x0 = ax + dx * t0, z0 = az + dz * t0;
       const x1 = ax + dx * t1, z1 = az + dz * t1;
       const y0 = curve(t0), y1 = curve(t1);
+      // подсветка: узкая полоса по внешней грани ребра, видна только ночью
+      if (glow) {
+        const go = outer + 0.3 * sgn;
+        face(glow,
+          at(x0, z0, go, y0 + 0.15), at(x1, z1, go, y1 + 0.15),
+          at(x1, z1, go, y1 + RIB_T - 0.15), at(x0, z0, go, y0 + RIB_T - 0.15),
+          outward[0], 0, outward[2], glowColor);
+      }
       // боковые грани ребра
       face(target,
         at(x0, z0, outer, y0), at(x1, z1, outer, y1),
@@ -232,6 +291,8 @@ export function buildRoads(list, ox, oz, names) {
   const mb = new MeshBuilder();
   // мосты живут отдельным мешем: их настил держим на уровне берега, а не рельефа
   const bm = new MeshBuilder();
+  const gm = new MeshBuilder();
+  const glowColor = new THREE.Color();
   const bridges = [];
   const segments = [];
   const color = new THREE.Color();
@@ -314,13 +375,16 @@ export function buildRoads(list, ox, oz, names) {
     }
 
     const target = isBridge ? bm : mb;
+    const yAt = isBridge ? (i) => ys[i] : () => style.y + ROAD_LIFT;
     if (style.sidewalk > 0) {
-      if (isBridge) stripProfileInto(target, pts, half + style.sidewalk, ys, -0.012, SIDEWALK);
-      else stripInto(target, pts, half + style.sidewalk, style.y + ROAD_LIFT - 0.012, SIDEWALK);
+      ribbon(target, pts, half, half + style.sidewalk, yAt, SIDEWALK);
+      ribbon(target, pts, -half - style.sidewalk, -half, yAt, SIDEWALK);
     }
     color.setHex(style.color);
-    if (isBridge) stripProfileInto(target, pts, half, ys, 0, color);
-    else stripInto(target, pts, half, style.y + ROAD_LIFT, color);
+    const roadway = style.sidewalk > 0;
+    const lift = ROAD_LIFT + (roadway ? CURB : -PATH_DROP);
+    if (isBridge) stripProfileInto(target, pts, half, ys, CURB, color);
+    else stripInto(target, pts, half, style.y + lift, color);
 
     if (isBridge) {
       // фасадная балка, перила и карниз идут по профилю настила
@@ -420,7 +484,9 @@ export function buildRoads(list, ox, oz, names) {
             lowest = Math.min(lowest, deckAtDist(d0 + (d1 - d0) * (q / 6)));
           }
           const rise = Math.max(3.0, lowest - DECK_SLAB - BEAM_H - spring - 1.1);
-          archSpan(bm, ax, az, bx, bz, half, (t) => deckAtDist(d0 + (d1 - d0) * t), spring, rise);
+          glowColor.setHex(GLOW_COLORS[k % GLOW_COLORS.length]);
+          archSpan(bm, gm, glowColor, ax, az, bx, bz, half,
+            (t) => deckAtDist(d0 + (d1 - d0) * t), spring, rise);
         }
         for (let k = 0; k < cut.length; k++) {
           const [px, pz] = ptAt(cut[k]);
@@ -484,5 +550,11 @@ export function buildRoads(list, ox, oz, names) {
   mesh.name = 'roads';
   const bridgeMesh = bm.empty ? null : new THREE.Mesh(bm.geometry(), FLAT_MAT);
   if (bridgeMesh) bridgeMesh.name = 'bridges';
-  return { mesh, bridgeMesh, bridges, segments };
+  let glowMesh = null;
+  if (!gm.empty) {
+    glowMesh = new THREE.Mesh(gm.geometry(), GLOW_MAT);
+    glowMesh.name = 'bridgeglow';
+    glowMesh.onBeforeRender = () => { GLOW_MAT.opacity = Math.min(1, envNight() * 1.1); };
+  }
+  return { mesh, bridgeMesh, glowMesh, bridges, segments };
 }

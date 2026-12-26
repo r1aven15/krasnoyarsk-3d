@@ -203,11 +203,14 @@ export function makeWaterMaterial() {
 
       void main() {
         vec2 p = vWorld.xz;
+        // ближняя рябь уходит на дистанции: иначе с высоты волны дают муар
+        float near = 1.0 - smoothstep(400.0, 1600.0, length(vWorld - cameraPosition));
         float w1 = sin(p.x * 0.075 + uTime * 0.55);
         float w2 = sin(p.y * 0.098 - uTime * 0.42);
         float w3 = sin((p.x + p.y) * 0.042 + uTime * 0.31);
         float w4 = sin((p.x - p.y) * 0.19 - uTime * 0.9);
-        vec3 n = normalize(vec3((w1 * 0.55 + w4 * 0.18) * 0.10, 1.0, (w2 * 0.55 + w3 * 0.25) * 0.10));
+        float amp = 0.10 * (0.25 + 0.75 * near);
+        vec3 n = normalize(vec3((w1 * 0.55 + w4 * 0.18) * amp, 1.0, (w2 * 0.55 + w3 * 0.25) * amp));
 
         vec3 viewDir = normalize(cameraPosition - vWorld);
         float fres = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 3.0);
@@ -216,12 +219,13 @@ export function makeWaterMaterial() {
         col = mix(col, uSkyColor * 0.85, 0.18 + 0.62 * fres);
 
         vec3 h = normalize(viewDir + uSunDir);
-        float spec = pow(max(dot(n, h), 0.0), 220.0);
-        col += uSunColor * spec * 2.2;
+        // блик мягкий и не «белой стеной»: жёсткая узкая дорожка выжигала воду
+        float spec = pow(max(dot(n, h), 0.0), 140.0) * near;
+        col += uSunColor * spec * 0.9;
 
         // блики-«дорожка» от солнца и луны
-        float glint = pow(max(dot(reflect(-viewDir, n), uSunDir), 0.0), 12.0);
-        col += uSunColor * glint * 0.22;
+        float glint = pow(max(dot(reflect(-viewDir, n), uSunDir), 0.0), 10.0);
+        col += uSunColor * glint * 0.16 * near;
 
         float d = length(vWorld - cameraPosition);
         col = mix(col, uFogColor, fogAmount(d));

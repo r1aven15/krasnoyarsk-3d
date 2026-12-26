@@ -52,6 +52,8 @@ export function buildCell(data, cx, cz, meta, opts) {
       group.add(res.bridgeMesh);
       geoms.push(res.bridgeMesh.geometry);
     }
+    // подсветка арок живёт отдельным мешем: ночью светится, днём прозрачна
+    if (res.glowMesh) group.add(res.glowMesh);
     bridges = res.bridges;
     segments = res.segments;
 

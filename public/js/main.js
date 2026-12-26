@@ -25,7 +25,12 @@ const IS_TOUCH = detectTouch();
 
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.6 : 2));
+// на телефоне рисуем чуть ниже нативного разрешения: 1.6 — стартовая точка,
+// дальше подстраиваем под фактический fps, чтобы не слайд-шоу
+const DPR_MAX = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.6 : 2);
+const DPR_MIN = 0.7;
+let dprCurrent = DPR_MAX;
+renderer.setPixelRatio(dprCurrent);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.86;
@@ -239,6 +244,7 @@ document.getElementById('mapclose').addEventListener('click', () => closeMap());
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(dprCurrent);
   renderer.setSize(window.innerWidth, window.innerHeight);
   if (mapView && ui.isOpen('map')) {
     mapView.resizeBig();
@@ -314,6 +320,28 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ------------------------------------------------------------------ цикл
+
+/**
+ * Подстройка разрешения под fps: на слабых телефонах кадр дольше 22 мс —
+ * опускаем плотность пикселей, если стабильно быстро — возвращаем обратно.
+ */
+let dprStable = 0;
+function adaptDpr(fps) {
+  if (!started) return;
+  dprStable++;
+  if (fps < 45 && dprCurrent > DPR_MIN) {
+    if (dprStable < 2) return;
+    dprCurrent = Math.max(DPR_MIN, dprCurrent - 0.25);
+  } else if (fps > 58 && dprCurrent < DPR_MAX) {
+    if (dprStable < 6) return;
+    dprCurrent = Math.min(DPR_MAX, dprCurrent + 0.15);
+  } else {
+    return;
+  }
+  dprStable = 0;
+  renderer.setPixelRatio(dprCurrent);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
 let last = performance.now();
 let fpsAcc = 0;
 let fpsFrames = 0;
@@ -333,6 +361,7 @@ function frame(now) {
     fpsShown = Math.round(fpsFrames / fpsAcc);
     fpsAcc = 0;
     fpsFrames = 0;
+    adaptDpr(fpsShown);
   }
 
   sky.update(dt);

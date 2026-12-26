@@ -8,6 +8,7 @@ import { buildRoevRuchei } from './roev.js';
 import { buildBkz } from './bkz.js';
 import { buildBigBen, BIGBEN } from './bigben.js';
 import { buildYarygin } from './yarygin.js';
+import { buildIslandLandmarks } from './island.js';
 import { FarTerrain } from './ground.js';
 import { heightAt } from '../core/terrain.js';
 
@@ -77,6 +78,7 @@ export class World {
     // башня стоит на крыше администрации: 8 этажей, 276 дм по OSM
     this.scene.add(buildBigBen({ base: heightAt(BIGBEN.x, BIGBEN.z) + 27.6 }));
     this.scene.add(buildYarygin());
+    this.scene.add(buildIslandLandmarks());
     this.districts = lm.districts;
     onProgress(0.65, 'ориентиры');
   }
