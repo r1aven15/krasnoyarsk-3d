@@ -13,6 +13,8 @@ export function detectTouch() {
   return !fine && (navigator.maxTouchPoints || 0) > 0;
 }
 
+import { goFullscreen } from './mobile.js';
+
 const LOOK_SPEED = 1.7;
 
 /** Захват указателя не критичен: если палец уже ушёл, браузер бросает исключение. */
@@ -87,7 +89,8 @@ export class TouchControls {
     this.btnMenu = this._button('☰', '', 'menu', 'small');
     this.btnMap = this._button('▦', '', 'map', 'small');
     this.btnTeleport = this._button('⇱', '', 'teleport', 'small');
-    this.top.append(this.btnMenu, this.btnMap, this.btnTeleport);
+    this.btnFull = this._button('⛶', '', 'fullscreen', 'small');
+    this.top.append(this.btnMenu, this.btnMap, this.btnTeleport, this.btnFull);
 
     for (const btn of [this.btnRun, this.btnJump, this.btnFly, this.btnDown]) {
       this._bindHold(btn);
