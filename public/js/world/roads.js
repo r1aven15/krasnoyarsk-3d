@@ -41,6 +41,12 @@ const RIB_W = 2.7;       // ширина арки-ребра
 const RIB_T = 1.8;       // толщина ребра
 const RIB_INSET = 3.1;   // ребро отстоит от кромки настила
 const BRIDGE_H = 27;     // высота настила Коммунального моста над водой, м
+const OVERPASS_CLEAR = 6.0; // просвет путепровода над пересекаемой дорогой, м
+
+// маска воды из water.js: по ней отличаем мост через реку от путепровода,
+// рельеф под водой в heightmap не прорезан, поэтому «провала» не видно
+let waterMask = null;
+export function setWaterMask(fn) { waterMask = fn; }
 const RAMP = 0.3;        // доля длины моста на въездной уклон
 const POLE = new THREE.Color(0xb9bdc0);
 const LAMP_HEAD = new THREE.Color(0xf3e6c4);
@@ -287,6 +293,71 @@ function bridgeRing(pts, half) {
   return ring;
 }
 
+/**
+ * Индекс проезжих частей: нужен, чтобы опоры мостов и путепроводов не
+ * вставали на полосы дорог, которые проходят под ними.
+ */
+function buildRoadIndex(list, ox, oz) {
+  const CELL = 40;
+  const grid = new Map();
+  const keyOf = (pts, n, group, widthDm) => {
+    const qx = (v) => Math.round(v / 2) * 2;
+    const pA = `${qx(pts[0])},${qx(pts[1])}`;
+    const pB = `${qx(pts[(n - 1) * 2])},${qx(pts[(n - 1) * 2 + 1])}`;
+    return `${group}|${Math.round(widthDm / 4)}|${pA < pB ? pA + pB : pB + pA}`;
+  };
+  for (let ri = 0; ri < list.length; ri++) {
+    const [flat, group, , , widthDm] = list[ri];
+    const n = flat.length / 2;
+    if (n < 2) continue;
+    const half = Math.max(1.0, widthDm / 20);
+    const pts = new Float64Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      pts[i * 2] = flat[i * 2] / 10 + ox;
+      pts[i * 2 + 1] = flat[i * 2 + 1] / 10 + oz;
+    }
+    const key = keyOf(pts, n, group, widthDm);
+    for (let i = 0; i < n - 1; i++) {
+      const rec = {
+        key, half,
+        x1: pts[i * 2], z1: pts[i * 2 + 1],
+        x2: pts[i * 2 + 2], z2: pts[i * 2 + 3],
+      };
+      const xa = Math.floor((Math.min(rec.x1, rec.x2) - half) / CELL);
+      const xb = Math.floor((Math.max(rec.x1, rec.x2) + half) / CELL);
+      const za = Math.floor((Math.min(rec.z1, rec.z2) - half) / CELL);
+      const zb = Math.floor((Math.max(rec.z1, rec.z2) + half) / CELL);
+      for (let x = xa; x <= xb; x++) {
+        for (let z = za; z <= zb; z++) {
+          const k = `${x},${z}`;
+          let arr = grid.get(k);
+          if (!arr) grid.set(k, (arr = []));
+          arr.push(rec);
+        }
+      }
+    }
+  }
+  return {
+    /** Ширина проезжей части под точкой (0 — дороги нет). */
+    halfAt(x, z, skipKey) {
+      const arr = grid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
+      if (!arr) return 0;
+      let best = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const s = arr[i];
+        if (s.key === skipKey) continue;
+        const dx = s.x2 - s.x1, dz = s.z2 - s.z1;
+        const len2 = dx * dx + dz * dz || 1;
+        let t = ((x - s.x1) * dx + (z - s.z1) * dz) / len2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = s.x1 + dx * t, pz = s.z1 + dz * t;
+        if (Math.hypot(x - px, z - pz) <= s.half && s.half > best) best = s.half;
+      }
+      return best;
+    },
+  };
+}
+
 export function buildRoads(list, ox, oz, names) {
   const mb = new MeshBuilder();
   // мосты живут отдельным мешем: их настил держим на уровне берега, а не рельефа
@@ -295,6 +366,7 @@ export function buildRoads(list, ox, oz, names) {
   const glowColor = new THREE.Color();
   const bridges = [];
   const segments = [];
+  const roadIndex = buildRoadIndex(list, ox, oz);
   const color = new THREE.Color();
   // в данных одна и та же линия идёт по 3-5 раз (двусторонние и составные ways):
   // без отсева ленты ложатся друг на друга и дерутся в буфере глубины
@@ -312,6 +384,20 @@ export function buildRoads(list, ox, oz, names) {
     }
     const half = Math.max(1.0, widthDm / 20);
     const isBridge = (flags & 1) !== 0;
+
+    // OSM иногда режет мост на куски, и часть проезжей части приходит без
+    // bridge=yes. Такая лента ложится прямо на воду, а сверху висит настил —
+    // сбоку это читается как «мост стоит на дороге». Оставляем только мост
+    if (!isBridge && waterMask) {
+      let wet = 0;
+      let all = 0;
+      for (let i = 0; i < n - 1; i++) {
+        const seg = Math.hypot(pts[i * 2 + 2] - pts[i * 2], pts[i * 2 + 3] - pts[i * 2 + 1]);
+        all += seg;
+        if (waterMask((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) wet += seg;
+      }
+      if (all > 40 && wet > all * 0.5) continue;
+    }
 
     const qx = (v) => Math.round(v / 2) * 2;
     const pA = `${qx(pts[0])},${qx(pts[1])}`;
@@ -372,13 +458,30 @@ export function buildRoads(list, ox, oz, names) {
       heightAt(pts[0], pts[1]),
       heightAt(pts[(n - 1) * 2], pts[(n - 1) * 2 + 1]),
     );
-    const overWater = isBridge && (terrEnd - waterY) > 3.5;
-    const longBridge = isBridge && (total > 140 || overWater);
-    // над водой держим проектную высоту и на коротких пролётах — иначе настил
-    // «ступенькой» переходит с одного куска моста на другой
-    const liftH = total > 140
-      ? BRIDGE_H
-      : (overWater ? Math.max(9, Math.min(BRIDGE_H, total * 0.22)) : 0);
+    let waterSpan = 0;
+    if (isBridge && waterMask) {
+      for (let i = 0; i < n - 1; i++) {
+        if (waterMask((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) {
+          waterSpan += cum[i + 1] - cum[i];
+        }
+      }
+    }
+    const overWater = isBridge
+      && ((terrEnd - waterY) > 3.5 || waterSpan > Math.min(30, total * 0.2));
+    // путепровод — мост над чужой дорогой. Раньше такие мосты считались
+    // «длинными» и получали арочные быки: огромная опора вставала ровно
+    // посреди пересекаемой улицы, а настил лежал на её асфальте
+    const midI = Math.max(1, (n - 1) >> 1);
+    const underHalf = isBridge
+      ? roadIndex.halfAt(pts[midI * 2], pts[midI * 2 + 1], wayKey)
+      : 0;
+    const overpass = isBridge && !overWater && underHalf > 0;
+    const longBridge = isBridge && (overWater || overpass || total > 140);
+    // над водой держим проектную высоту, над дорогой — просвет путепровода,
+    // на суше без пересечений настил идёт по рельефу
+    const liftH = overWater
+      ? (total > 140 ? BRIDGE_H : Math.max(9, Math.min(BRIDGE_H, total * 0.22)))
+      : (overpass ? OVERPASS_CLEAR : 0);
 
     const ys = new Float64Array(n);
     for (let i = 0; i < n; i++) {
@@ -403,8 +506,9 @@ export function buildRoads(list, ox, oz, names) {
       // спускаемся: иначе настил ныряет в реку на стыке участков
       const wetStart = ys[0] - style.y - ROAD_LIFT < wet;
       const wetEnd = ys[n - 1] - style.y - ROAD_LIFT < wet;
-      const rampIn = wetStart ? 0 : Math.max(35, Math.min(span, 160));
-      const rampOut = wetEnd ? 0 : Math.max(35, Math.min(tail, 160));
+      const rampTop = overpass ? Math.min(34, total * 0.34) : 0;
+      const rampIn = wetStart ? 0 : (overpass ? rampTop : Math.max(35, Math.min(span, 160)));
+      const rampOut = wetEnd ? 0 : (overpass ? rampTop : Math.max(35, Math.min(tail, 160)));
       for (let i = 0; i < n; i++) {
         const d = cum[i];
         const hump = d < rampIn
@@ -500,7 +604,7 @@ export function buildRoads(list, ox, oz, names) {
       };
 
       const foot = waterY + WATER_LEVEL - 3;
-      if (longBridge) {
+      if (overWater) {
         // пять арочных пролётов Коммунального моста по 158 м (Википедия)
         const spans = Math.min(6, Math.max(2, Math.round(total / 158)));
         const spring = waterY + 5.2;
@@ -530,8 +634,21 @@ export function buildRoads(list, ox, oz, names) {
         }
         for (let k = 0; k < cut.length; k++) {
           const [px, pz] = ptAt(cut[k]);
-          const bottom = Math.min(foot, heightAt(px, pz) - 4);
-          bridgePier(bm, px, pz, half, spring, bottom);
+          // бык не должен встать на дорогу под мостом: сдвигаем его вдоль оси
+          let sx = px, sz = pz;
+          if (k > 0 && k < cut.length - 1) {
+            const [qx, qz] = ptAt(Math.min(total, cut[k] + 1));
+            const [rx, rz] = ptAt(Math.max(0, cut[k] - 1));
+            let ax = qx - rx, az = qz - rz;
+            const al = Math.hypot(ax, az) || 1;
+            ax /= al; az /= al;
+            for (const off of [0, 14, -14, 28, -28, 42, -42]) {
+              const tx = px + ax * off, tz = pz + az * off;
+              if (roadIndex.halfAt(tx, tz, wayKey) === 0) { sx = tx; sz = tz; break; }
+            }
+          }
+          const bottom = Math.min(foot, heightAt(sx, sz) - 4);
+          bridgePier(bm, sx, sz, half, spring, bottom);
         }
         // устои на берегах: широкие откосы, в них упирается настил
         for (const k of [0, cut.length - 1]) {
@@ -557,20 +674,32 @@ export function buildRoads(list, ox, oz, names) {
           }
         }
       } else {
-        // короткие мосты: обычные опоры через 34 м
-        let acc = 0;
+        // обычный мост или путепровод: частые узкие стойки. Ставим их только
+        // там, где под настилом нет чужой проезжей части, — иначе опора
+        // перекрывает полосы пересекаемой дороги
+        const PIER_STEP = 26;
+        let acc = PIER_STEP * 0.5;
         for (let i = 0; i < n - 1; i++) {
           const ax = pts[i * 2], az = pts[i * 2 + 1];
           const bx = pts[i * 2 + 2], bz = pts[i * 2 + 3];
-          const len = Math.hypot(bx - ax, bz - az);
-          acc += len;
-          if (acc > 34) {
-            acc = 0;
-            const px = (ax + bx) / 2, pz = (az + bz) / 2;
-            const top = (ys[i] + ys[i + 1]) / 2 - BEAM_H;
-            const bottom = Math.min(top - 1, heightAt(px, pz) - 2);
-            boxInto(bm, px, (bottom + top) / 2, pz, 3.6, Math.max(1, top - bottom), 3.6, CONCRETE);
-          }
+          acc += Math.hypot(bx - ax, bz - az);
+          if (acc < PIER_STEP) continue;
+          acc = 0;
+          const px = (ax + bx) / 2, pz = (az + bz) / 2;
+          const top = (ys[i] + ys[i + 1]) / 2 - BEAM_H;
+          const ground = heightAt(px, pz);
+          if (top - ground < 2.4) continue;            // настил и так у земли
+          if (roadIndex.halfAt(px, pz, wayKey) > 0) continue; // под мостом дорога
+          const bottom = ground - 1.5;
+          boxInto(bm, px, (bottom + top) / 2, pz, 2.3, top - bottom, 1.4, CONCRETE);
+        }
+        // устои на концах: настил куда-то должен опираться
+        for (const k of [0, n - 1]) {
+          const px = pts[k * 2], pz = pts[k * 2 + 1], y = ys[k];
+          const ground = heightAt(px, pz);
+          if (y - ground < 2.4) continue;
+          if (roadIndex.halfAt(px, pz, wayKey) > 0) continue;
+          boxInto(bm, px, (ground - 1.5 + y - BEAM_H) / 2, pz, half * 2, y - BEAM_H - ground + 1.5, 2.6, CONCRETE);
         }
       }
       bridges.push({ ring: bridgeRing(pts, half + 2.5), deck: ys[0], axis: pts, ys });

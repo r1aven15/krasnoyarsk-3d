@@ -3,6 +3,7 @@ import { CELL, cellKey, cellOf, pointInRing, distToSegment } from '../core/geo.j
 import { fetchJSON } from '../core/net.js';
 import { buildCell } from './cell.js';
 import { buildWater } from './water.js';
+import { setWaterMask } from './roads.js';
 import { Landmarks } from './landmarks.js';
 import { buildRoevRuchei } from './roev.js';
 import { buildBkz } from './bkz.js';
@@ -70,6 +71,7 @@ export class World {
     const waterData = await fetchJSON('data/water.json');
     this.water = buildWater(waterData);
     this.scene.add(this.water.group);
+    setWaterMask((x, z) => this.water.mask.isWater(x, z));
     onProgress(0.5, 'Енисей и набережные');
     this.farGround = new FarTerrain(this.scene);
     const lm = await fetchJSON('data/landmarks.json');

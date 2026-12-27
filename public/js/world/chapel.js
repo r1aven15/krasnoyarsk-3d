@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, boxInto } from './gfx.js';
 import { makeFlatMaterial } from '../core/materials.js';
+import { heightAt } from '../core/terrain.js';
 
 /**
  * Часовня Параскевы Пятницы на Покровской горе (1855, арх. Я. Алфеев):
@@ -112,17 +113,20 @@ function rotBox(mb, cx, cy, cz, sx, sy, sz, angle, color) {
 }
 
 function tree(mb, x, z, scale) {
+  const y0 = heightAt(x, z) - 0.2; // склон горы: дерево стоит на своей высоте
   const h = 3.6 * scale;
   const r = 1.5 * scale;
-  boxInto(mb, x, h * 0.3, z, 0.36 * scale, h * 0.6, 0.36 * scale, TRUNK);
-  prism(mb, x, z, h * 0.45, h, r, 0.12, LEAF, { sides: 7 }); // конус, как у остальных деревьев
-  prism(mb, x, z, h * 0.85, h * 1.35, r * 0.7, 0.1, LEAF, { sides: 7 });
+  boxInto(mb, x, y0 + h * 0.3, z, 0.36 * scale, h * 0.6, 0.36 * scale, TRUNK);
+  prism(mb, x, z, y0 + h * 0.45, y0 + h, r, 0.12, LEAF, { sides: 7 }); // конус, как у остальных деревьев
+  prism(mb, x, z, y0 + h * 0.85, y0 + h * 1.35, r * 0.7, 0.1, LEAF, { sides: 7 });
 }
 
 /** Собирает часовню с площадкой в одну геометрию с плоским материалом. */
 export function buildChapel(x = CHAPEL.x, z = CHAPEL.z) {
   const mb = new MeshBuilder();
-  const y0 = 0; // город плоский: земля на нуле
+  // часовня стоит на вершине Караульной горы: без высоты рельефа она уходит
+  // в грунт на 200+ м, и вместо неё торчит белая коробка из OSM
+  const y0 = heightAt(x, z);
 
   // площадка: два яруса гранита, нижний уходит в склон
   prism(mb, x, z, y0 - 3, y0 + 0.34, PLATFORM_R + 0.9, PLATFORM_R + 0.9, GRANITE_DARK, { cap: false });

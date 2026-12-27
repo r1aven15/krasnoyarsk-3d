@@ -156,7 +156,8 @@ export function buildBuildings(list, ox, oz, kinds, colliders, roofKinds = []) {
     cz /= n;
 
     // пятно часовни на Покровской горе рисует chapel.js — коробка тут лишняя
-    if (Math.hypot(cx - CHAPEL.x, cz - CHAPEL.z) < 12) continue;
+    // 17 м — вся площадка с лестницей: коробка из OSM тут лишняя
+    if (Math.hypot(cx - CHAPEL.x, cz - CHAPEL.z) < 17) continue;
     if (Math.hypot(cx - WHEEL.x, cz - WHEEL.z) < 24) continue;
     if (Math.hypot(cx - BKZ.x, cz - BKZ.z) < 62) continue;
     if (Math.hypot(cx - ARENA.x, cz - ARENA.z) < 95) continue;
