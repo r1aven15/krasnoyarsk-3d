@@ -163,7 +163,8 @@ export class UI {
   }
 
   isOpen(id) {
-    return !this.el[id].classList.contains('hidden');
+    const el = this.el[id] || document.getElementById(id);
+    return !!el && !el.classList.contains('hidden');
   }
 
   updateHUD({ player, sky, fps, street, district }) {

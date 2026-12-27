@@ -105,6 +105,11 @@ export class TouchControls {
     this.btnTeleport = this._button('⇱', '', 'teleport', 'small');
     this.btnFull = this._button('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>', '', 'fullscreen', 'small');
     this.top.append(this.btnMenu, this.btnMap, this.btnTeleport, this.btnFull);
+    this.btnFull.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (this.blocked()) return;
+      goFullscreen();
+    });
 
     for (const btn of [this.btnRun, this.btnJump, this.btnFly, this.btnDown]) {
       this._bindHold(btn);
