@@ -295,6 +295,15 @@ html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
   box-shadow: inset 0 0 24px rgba(120, 200, 220, 0.12);
   pointer-events: none;
 }
+.tc-stick.idle {
+  left: calc(108px + env(safe-area-inset-left));
+  top: auto;
+  bottom: calc(34px + env(safe-area-inset-bottom));
+  margin: 0 0 0 -66px;
+  opacity: 0.5;
+  transition: opacity 0.3s;
+}
+
 .tc-stick i {
   position: absolute;
   left: 50%;
@@ -416,6 +425,8 @@ html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
 
 @media (pointer: coarse) {
   #hintbar, .loader .hint, .crosshair { display: none !important; }
+  /* отладка на телефоне съедает пол-экрана: оставляем только адрес и время */
+  .hud-tl .dbg { display: none; }
 
   .tc-top { top: calc(8px + env(safe-area-inset-top)); }
   .hud-tl { top: calc(10px + env(safe-area-inset-top)); left: 10px; min-width: 0; max-width: 46vw; padding: 8px 11px; }

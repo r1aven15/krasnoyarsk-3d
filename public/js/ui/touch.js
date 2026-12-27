@@ -16,6 +16,12 @@ export function detectTouch() {
 import { goFullscreen } from './mobile.js';
 
 const LOOK_SPEED = 1.7;
+// палец, ушедший за кольцо джойстика, включает бег: на телефоне это привычнее кнопки
+const RUN_AT = 1.3;
+
+function buzz(ms) {
+  try { navigator.vibrate?.(ms); } catch { /* на iOS вибрации нет */ }
+}
 
 /** Захват указателя не критичен: если палец уже ушёл, браузер бросает исключение. */
 function capture(el, id) {
@@ -52,6 +58,13 @@ export class TouchControls {
     this.lookX = 0;
     this.lookY = 0;
     this.run = false;
+    this.stickRun = false;
+    this.keepAwake();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.keepAwake();
+    });
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+    document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
     // тап по кнопке открывает панель, и синтетический click того же тапа
     // попадает уже в неё (кнопка «Закрыть» под пальцем) — гасим его
     this.swallowUntil = 0;
@@ -67,6 +80,7 @@ export class TouchControls {
     this._bindLook();
 
     player.touchMode = true;
+    this.stick.classList.add('idle');
     this.root.classList.remove('hidden');
     setTimeout(() => this.tip.classList.add('fade'), 6000);
   }
@@ -114,6 +128,7 @@ export class TouchControls {
       if (action === 'jump') {
         btn.classList.add('on');
         this.player.virtual.jump = true;
+        buzz(12);
       } else if (action === 'down') {
         btn.classList.add('on');
         this.player.virtual.down = true;
@@ -121,6 +136,7 @@ export class TouchControls {
         this.run = !this.run;
         this.player.virtual.run = this.run;
         btn.classList.toggle('on', this.run);
+        buzz(8);
       } else if (action === 'fly') {
         this.setFlying(!this.player.flying);
       }
@@ -161,7 +177,7 @@ export class TouchControls {
       e.preventDefault();
       this.stickPointer = e.pointerId;
       capture(zone, e.pointerId);
-      this.stick.classList.remove('hidden');
+      this.stick.classList.remove('hidden', 'idle');
       this.stickOrigin = { x: e.clientX, y: e.clientY };
       place(e.clientX, e.clientY);
       this._moveKnob(0, 0);
@@ -174,18 +190,41 @@ export class TouchControls {
       const len = Math.hypot(dx, dy);
       const k = len > STICK_RADIUS ? STICK_RADIUS / len : 1;
       this._moveKnob(dx * k, dy * k);
-      this.player.virtual.side = (dx * k) / STICK_RADIUS;
-      this.player.virtual.fwd = (-dy * k) / STICK_RADIUS;
+      const side = (dx * k) / STICK_RADIUS;
+      const fwd = (-dy * k) / STICK_RADIUS;
+      this.player.virtual.side = side;
+      this.player.virtual.fwd = fwd;
+      // бег — только если палец ушёл за кольцо джойстика, а не просто до края
+      const pushRun = Math.hypot(dx, dy) / STICK_RADIUS >= RUN_AT;
+      if (pushRun !== this.stickRun) {
+        this.stickRun = pushRun;
+        if (pushRun) buzz(8);
+        this.player.virtual.run = this.run || pushRun;
+        this.btnRun.classList.toggle('on', this.player.virtual.run);
+      }
     });
     const end = (e) => {
       if (e.pointerId !== this.stickPointer) return;
       this.stickPointer = null;
-      this.stick.classList.add('hidden');
+      this.stick.classList.remove('hidden');
+      this.stick.classList.add('idle');
+      this.stick.style.left = '';
+      this.stick.style.top = '';
+      this.stickRun = false;
       this.player.virtual.side = 0;
       this.player.virtual.fwd = 0;
+      this.player.virtual.run = this.run;
+      this.btnRun.classList.toggle('on', this.run);
     };
     zone.addEventListener('pointerup', end);
     zone.addEventListener('pointercancel', end);
+  }
+
+  /** Экран не должен гаснуть, пока человек гуляет: на телефоне это бесит. */
+  async keepAwake() {
+    try {
+      this.wakeLock = await navigator.wakeLock?.request('screen');
+    } catch { /* не поддерживается или запрещено */ }
   }
 
   _moveKnob(dx, dy) {

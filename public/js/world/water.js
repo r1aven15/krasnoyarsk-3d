@@ -58,7 +58,7 @@ export function buildWater(data) {
   const group = new THREE.Group();
   // река ложится на рельеф: DEM даёт настоящую поверхность воды в каждой точке,
   // поэтому полигон дробим — иначе земля прорезает воду клиньями
-  const mesh = new THREE.Mesh(refineToTerrain(mb.geometry(), 24, 0.2), WATER_MAT);
+  const mesh = new THREE.Mesh(refineToTerrain(mb.geometry(), 40, 0.22), WATER_MAT);
   mesh.name = 'water';
   group.add(mesh);
   const walls = new THREE.Mesh(wall.geometry(), WATER_MAT.clone());

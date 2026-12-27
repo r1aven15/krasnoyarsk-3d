@@ -155,7 +155,9 @@ export class Player {
       return;
     }
 
-    const targetSpeed = this.crouch ? 1.7 : (running ? this.runSpeed : this.walkSpeed);
+    // на телефоне джойстик аналоговый: чем меньше отклонение, тем тише шаг
+    const push = Math.min(1, Math.hypot(ix, iz));
+    const targetSpeed = (this.crouch ? 1.7 : (running ? this.runSpeed : this.walkSpeed)) * push;
     const wantX = (-sinY * iz + cosY * ix);
     const wantZ = (-cosY * iz - sinY * ix);
     let wl = Math.hypot(wantX, wantZ);
