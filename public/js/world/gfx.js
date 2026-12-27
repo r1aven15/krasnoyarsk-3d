@@ -257,6 +257,56 @@ export function refineForTerrain(geo, tolerance = 0.04, maxDepth = 10, maxEdge =
  * Поднимает уже собранный плоский слой (дороги, парки, дворы, вода) на рельеф:
  * каждая вершина получает высоту земли в своих координатах.
  */
+/**
+ * Рельефная укладка с дроблением: длинные треугольники воды режут склон
+ * по хорде, и земля прорезает поверхность клиньями. Дробим до maxEdge.
+ */
+export function refineToTerrain(geo, maxEdge = 20, offset = 0.18) {
+  const src = geo.attributes.position.array;
+  const out = [];
+  const midCache = new Map();
+  const midY = (ax, az, bx, bz) => {
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    const key = `${Math.round(mx * 4)},${Math.round(mz * 4)}`;
+    let y = midCache.get(key);
+    if (y === undefined) { y = heightAt(mx, mz); midCache.set(key, y); }
+    return [mx, y, mz];
+  };
+  const emit = (ax, ay, az, bx, by, bz, cx, cy, cz, depth) => {
+    const e = Math.max(
+      Math.hypot(bx - ax, bz - az),
+      Math.hypot(cx - bx, cz - bz),
+      Math.hypot(ax - cx, az - cz),
+    );
+    if (e <= maxEdge || depth >= 4) {
+      out.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      return;
+    }
+    const ab = midY(ax, az, bx, bz);
+    const bc = midY(bx, bz, cx, cz);
+    const ca = midY(cx, cz, ax, az);
+    emit(ax, ay, az, ...ab, ...ca, depth + 1);
+    emit(...ab, bx, by, bz, ...bc, depth + 1);
+    emit(...ca, ...bc, cx, cy, cz, depth + 1);
+    emit(...ab, ...bc, ...ca, depth + 1);
+  };
+  for (let i = 0; i < src.length; i += 9) {
+    const ax = src[i], az = src[i + 2];
+    const bx = src[i + 3], bz = src[i + 5];
+    const cx = src[i + 6], cz = src[i + 8];
+    emit(ax, heightAt(ax, az) + offset, az,
+      bx, heightAt(bx, bz) + offset, bz,
+      cx, heightAt(cx, cz) + offset, cz, 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+  g.setAttribute('color', geo.attributes.color);
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal.array;
+  for (let i = 0; i < nrm.length; i += 3) { nrm[i] = 0; nrm[i + 1] = 1; nrm[i + 2] = 0; }
+  return g;
+}
+
 export function displaceToTerrain(geo, offset = 0) {
   const pos = geo.attributes.position;
   const arr = pos.array;

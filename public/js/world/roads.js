@@ -3,6 +3,7 @@ import { MeshBuilder, stripInto, wallInto, boxInto, polygonInto } from './gfx.js
 import { makeFlatMaterial, env } from '../core/materials.js';
 import { WATER_LEVEL } from '../core/geo.js';
 import { heightAt } from '../core/terrain.js';
+import { isWater, hasWaterMask } from '../core/watermask.js';
 
 const FLAT_MAT = makeFlatMaterial();
 // настил чуть выше травы: на склонах газон иначе местами перекрывает асфальт
@@ -43,10 +44,8 @@ const RIB_INSET = 3.1;   // ребро отстоит от кромки наст
 const BRIDGE_H = 27;     // высота настила Коммунального моста над водой, м
 const OVERPASS_CLEAR = 6.0; // просвет путепровода над пересекаемой дорогой, м
 
-// маска воды из water.js: по ней отличаем мост через реку от путепровода,
-// рельеф под водой в heightmap не прорезан, поэтому «провала» не видно
-let waterMask = null;
-export function setWaterMask(fn) { waterMask = fn; }
+// рельеф под водой в heightmap не прорезан, поэтому «провала» не видно —
+// мост через реку отличаем по маске воды из water.js
 const RAMP = 0.3;        // доля длины моста на въездной уклон
 const POLE = new THREE.Color(0xb9bdc0);
 const LAMP_HEAD = new THREE.Color(0xf3e6c4);
@@ -388,13 +387,13 @@ export function buildRoads(list, ox, oz, names) {
     // OSM иногда режет мост на куски, и часть проезжей части приходит без
     // bridge=yes. Такая лента ложится прямо на воду, а сверху висит настил —
     // сбоку это читается как «мост стоит на дороге». Оставляем только мост
-    if (!isBridge && waterMask) {
+    if (!isBridge && hasWaterMask()) {
       let wet = 0;
       let all = 0;
       for (let i = 0; i < n - 1; i++) {
         const seg = Math.hypot(pts[i * 2 + 2] - pts[i * 2], pts[i * 2 + 3] - pts[i * 2 + 1]);
         all += seg;
-        if (waterMask((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) wet += seg;
+        if (isWater((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) wet += seg;
       }
       if (all > 40 && wet > all * 0.5) continue;
     }
@@ -459,9 +458,9 @@ export function buildRoads(list, ox, oz, names) {
       heightAt(pts[(n - 1) * 2], pts[(n - 1) * 2 + 1]),
     );
     let waterSpan = 0;
-    if (isBridge && waterMask) {
+    if (isBridge && hasWaterMask()) {
       for (let i = 0; i < n - 1; i++) {
-        if (waterMask((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) {
+        if (isWater((pts[i * 2] + pts[i * 2 + 2]) / 2, (pts[i * 2 + 1] + pts[i * 2 + 3]) / 2)) {
           waterSpan += cum[i + 1] - cum[i];
         }
       }

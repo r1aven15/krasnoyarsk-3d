@@ -3,7 +3,7 @@ import { CELL, cellKey, cellOf, pointInRing, distToSegment } from '../core/geo.j
 import { fetchJSON } from '../core/net.js';
 import { buildCell } from './cell.js';
 import { buildWater } from './water.js';
-import { setWaterMask } from './roads.js';
+import { setWaterMask } from '../core/watermask.js';
 import { Landmarks } from './landmarks.js';
 import { buildRoevRuchei } from './roev.js';
 import { buildBkz } from './bkz.js';
