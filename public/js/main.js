@@ -63,7 +63,7 @@ const refSmall = DEBUG ? new THREE.Mesh(new THREE.BoxGeometry(3, 3, 3), new THRE
 if (refBig) { refBig.position.set(0, 15, 0); scene.add(refBig); }
 if (refSmall) { refSmall.position.set(12, 1.5, 0); scene.add(refSmall); }
 const player = new Player(camera, world, canvas);
-if (DEBUG) window.__game = { scene, camera, player, world, THREE };
+if (DEBUG) window.__game = { scene, camera, player, world, THREE, get mapView() { return mapView; } };
 player.touchMode = IS_TOUCH;
 
 const [SPAWN_X, SPAWN_Z] = latLonToWorld(56.0136, 92.8724);
@@ -101,6 +101,17 @@ async function boot() {
     lmRes.districts,
     lmRes.poi,
   );
+  mapView.onChange = () => {
+    if (ui.isOpen('map')) mapView.drawBig(player);
+  };
+  mapView.onTap = (x, z) => {
+    if (x === null) {
+      closeMap();
+      return;
+    }
+    teleport(x, z);
+    closeMap();
+  };
 
   ui.setProgress(0.99, 'готово');
   ui.ready({ cells: world.cells.size, buildings: world.stats.buildings });
@@ -219,6 +230,7 @@ function teleport(x, z) {
 function openMap() {
   ui.show('map');
   mapView.resizeBig();
+  mapView.resetView();
   mapView.drawBig(player);
   player.unlock();
 }
@@ -228,16 +240,26 @@ function closeMap() {
   if (started) player.lock();
 }
 
-document.getElementById('mapcanvas').addEventListener('click', (e) => {
-  if (!mapView) return;
-  const pos = mapView.screenToWorld(e.clientX, e.clientY);
-  if (!pos) {
+if (mapView) {
+  mapView.onChange = () => {
+    if (ui.isOpen('map')) mapView.drawBig(player);
+  };
+  mapView.onTap = (x, z) => {
+    if (x === null) {
+      closeMap();
+      return;
+    }
+    teleport(x, z);
     closeMap();
-    return;
-  }
-  teleport(pos[0], pos[1]);
-  closeMap();
-});
+  };
+}
+
+const zoomMap = (factor) => {
+  if (!mapView || !ui.isOpen('map')) return;
+  mapView.zoomAt(mapView.bigW / 2, mapView.bigH / 2, factor);
+};
+document.getElementById('mapzoom-in')?.addEventListener('click', () => zoomMap(1.5));
+document.getElementById('mapzoom-out')?.addEventListener('click', () => zoomMap(1 / 1.5));
 
 document.getElementById('mapclose').addEventListener('click', () => closeMap());
 

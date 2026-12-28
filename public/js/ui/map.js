@@ -14,9 +14,16 @@ export class MapView {
     this.miniZoom = 2.7;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this._resizeMini();
-    this.bigScale = 1;
-    this.bigOx = 0;
-    this.bigOy = 0;
+    this.baseS = 1;   // вписать весь город
+    this.s = 1;       // текущий масштаб: исходные пиксели -> экранные
+    this.ox = 0;
+    this.oy = 0;
+    this.maxZoom = 6;
+    this.onTap = null;
+    this.onChange = null;
+    this._pinchDist = 0;
+    this._pointers = new Map();
+    this._bindInput();
   }
 
   _resizeMini() {
@@ -104,18 +111,130 @@ export class MapView {
     this.big.height = Math.max(1, Math.floor(h * dpr));
     this.bigCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pad = 26;
-    const s = Math.min((w - pad * 2) / this.map.w, (h - pad * 2) / this.map.h);
-    this.bigScale = s;
-    this.bigOx = (w - this.map.w * s) / 2;
-    this.bigOy = (h - this.map.h * s) / 2;
     this.bigW = w;
     this.bigH = h;
+    const zoom = this.baseS > 0 ? clamp(this.s / this.baseS, 1, this.maxZoom) : 1;
+    this.baseS = Math.min((w - pad * 2) / this.map.w, (h - pad * 2) / this.map.h);
+    this.s = this.baseS * zoom;
+    this.clampView();
+  }
+
+  /** Сдвиг и масштаб не должны выпускать карту из виду. */
+  clampView() {
+    const w = this.bigW || 1;
+    const h = this.bigH || 1;
+    const sw = this.map.w * this.s;
+    const sh = this.map.h * this.s;
+    this.ox = sw <= w ? (w - sw) / 2 : clamp(this.ox, w - sw, 0);
+    this.oy = sh <= h ? (h - sh) / 2 : clamp(this.oy, h - sh, 0);
+  }
+
+  resetView() {
+    this.s = this.baseS;
+    this.clampView();
+    this.onChange?.();
+  }
+
+  /** Точка карты под экранными координатами канвы (без проверки границ). */
+  _toWorld(lx, ly) {
+    const mx = (lx - this.ox) / this.s;
+    const mz = (ly - this.oy) / this.s;
+    return [this.map.minX + mx * this.map.scale, this.map.minZ + mz * this.map.scale];
+  }
+
+  /** Масштаб вокруг точки экрана: она остаётся на месте. */
+  zoomAt(lx, ly, factor) {
+    if (!this.baseS) return;
+    const next = clamp(this.s * factor, this.baseS, this.baseS * this.maxZoom);
+    if (Math.abs(next - this.s) < 1e-6) return;
+    const [wx, wz] = this._toWorld(lx, ly);
+    const [sx, sz] = this._imgPx(wx, wz);
+    this.s = next;
+    this.ox = lx - sx * this.s;
+    this.oy = ly - sz * this.s;
+    this.clampView();
+    this.onChange?.();
+  }
+
+  pan(dx, dy) {
+    if (this.s <= this.baseS * 1.001) return;
+    this.ox += dx;
+    this.oy += dy;
+    this.clampView();
+    this.onChange?.();
+  }
+
+  /** Палец двигает карту, два пальца масштабируют, короткий тап — телепорт. */
+  _bindInput() {
+    const el = this.big;
+    const local = (e) => {
+      const r = el.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    let moved = 0;
+    let mid = null;
+
+    el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture?.(e.pointerId);
+      this._pointers.set(e.pointerId, local(e));
+      moved = 0;
+      mid = null;
+      if (this._pointers.size === 2) {
+        const [a, b] = [...this._pointers.values()];
+        this._pinchDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        moved = 999;
+      }
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      const prev = this._pointers.get(e.pointerId);
+      if (!prev) return;
+      const cur = local(e);
+      this._pointers.set(e.pointerId, cur);
+
+      if (this._pointers.size >= 2) {
+        const [a, b] = [...this._pointers.values()];
+        const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (this._pinchDist > 0) this.zoomAt(center[0], center[1], dist / this._pinchDist);
+        this._pinchDist = dist;
+        if (mid) this.pan(center[0] - mid[0], center[1] - mid[1]);
+        mid = center;
+        return;
+      }
+
+      const dx = cur[0] - prev[0];
+      const dy = cur[1] - prev[1];
+      moved += Math.abs(dx) + Math.abs(dy);
+      this.pan(dx, dy);
+    });
+
+    const release = (e) => {
+      const wasSingle = this._pointers.size === 1;
+      this._pointers.delete(e.pointerId);
+      if (this._pointers.size < 2) this._pinchDist = 0;
+      if (!wasSingle || moved > 10) return;
+      const world = this.screenToWorld(e.clientX, e.clientY);
+      this.onTap?.(world ? world[0] : null, world ? world[1] : null);
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', (e) => {
+      this._pointers.delete(e.pointerId);
+      this._pinchDist = 0;
+    });
+
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const [lx, ly] = local(e);
+      this.zoomAt(lx, ly, e.deltaY < 0 ? 1.25 : 0.8);
+    }, { passive: false });
   }
 
   drawBig(player) {
     if (!this.bigW) this.resizeBig();
     const ctx = this.bigCtx;
-    const { bigW: w, bigH: h, bigScale: s, bigOx: ox, bigOy: oy } = this;
+    const { bigW: w, bigH: h, s, ox, oy } = this;
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#070b0e';
     ctx.fillRect(0, 0, w, h);
@@ -193,9 +312,10 @@ export class MapView {
     ctx.fill();
     ctx.restore();
 
-    // масштабная линейка
+    // масштабная линейка: длина подбирается под текущий зум
     const metersPerPx = this.map.scale / s;
-    const barMeters = 2000;
+    const barMeters = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
+      .find((m) => m / metersPerPx >= 84) || 10000;
     const barPx = barMeters / metersPerPx;
     ctx.strokeStyle = 'rgba(230, 240, 245, 0.7)';
     ctx.lineWidth = 2;
@@ -212,16 +332,14 @@ export class MapView {
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(230, 240, 245, 0.8)';
     ctx.textAlign = 'left';
-    ctx.fillText('2 км', bx + barPx + 8, by + 4);
+    ctx.fillText(barMeters >= 1000 ? `${barMeters / 1000} км` : `${barMeters} м`, bx + barPx + 8, by + 4);
   }
 
   screenToWorld(clientX, clientY) {
     if (!this.bigW) this.resizeBig();
     const rect = this.big.getBoundingClientRect();
-    const lx = clientX - rect.left;
-    const ly = clientY - rect.top;
-    const mx = (lx - this.bigOx) / this.bigScale;
-    const mz = (ly - this.bigOy) / this.bigScale;
+    const mx = (clientX - rect.left - this.ox) / this.s;
+    const mz = (clientY - rect.top - this.oy) / this.s;
     if (mx < 0 || mz < 0 || mx > this.map.w || mz > this.map.h) return null;
     return [this.map.minX + mx * this.map.scale, this.map.minZ + mz * this.map.scale];
   }
