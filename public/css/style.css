@@ -229,7 +229,29 @@ input[type="range"] {
   color: var(--muted);
 }
 .maphead b { font-size: 17px; color: var(--text); letter-spacing: -0.01em; }
-#mapcanvas { flex: 1; width: 100%; height: 100%; cursor: crosshair; touch-action: manipulation; }
+#mapcanvas { flex: 1; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+/* масштаб карты: на телефоне щипок, на десктопе колесо и эти кнопки */
+#mapzoom {
+  position: absolute;
+  right: 14px;
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 2;
+}
+#mapzoom button {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+}
+#mapzoom button:active { background: rgba(127, 212, 193, 0.18); }
 #mapclose { display: none; padding: 7px 14px; font-size: 12px; }
 .maplegend {
   position: absolute;

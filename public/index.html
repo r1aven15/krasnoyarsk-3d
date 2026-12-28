@@ -110,10 +110,14 @@
 <div id="map" class="overlay hidden">
   <div class="maphead">
     <b>Красноярск</b>
-    <span>клик по карте — телепорт · <kbd>M</kbd> закрыть</span>
+    <span>колесо или щипок — масштаб · тап по карте — телепорт · <kbd>M</kbd> закрыть</span>
     <button id="mapclose">Закрыть</button>
   </div>
   <canvas id="mapcanvas"></canvas>
+  <div id="mapzoom">
+    <button id="mapzoom-in" type="button" aria-label="ближе">+</button>
+    <button id="mapzoom-out" type="button" aria-label="дальше">−</button>
+  </div>
   <div class="maplegend">
     <i class="sw water"></i>Енисей
     <i class="sw green"></i>парки
